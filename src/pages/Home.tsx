@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CheckIcon } from '../components/icons'
+import { Plateaus } from '../components/Plateaus'
 import { Button, Empty, GymLabel, Page, Plate, Segmented, Select } from '../components/ui'
 import { getActiveProgram, isDone, lastGym, nextPlace, rememberGym, setActiveProgram, type Place } from '../lib/current'
 import { fmt, fmtDate, plural } from '../lib/format'
@@ -9,7 +10,7 @@ import { summarize } from '../sheet/summary'
 import { useSheet } from '../sheet/useSheet'
 import { useGyms, useLookup, usePrograms } from '../store/hooks'
 import { DAYS_OF_WEEK, type ProgramWithTree } from '../types/program'
-import { muscleLabel } from '../types/exercise'
+import { muscleLabel, type Exercise } from '../types/exercise'
 
 export default function HomePage() {
   const programs = usePrograms()
@@ -52,10 +53,11 @@ export default function HomePage() {
         <NextSession key={next.session.id} place={next} />
       ) : (
         <Empty title={`${last?.phase.name ?? program.name} est terminé`}>
-          <p>Toutes les séances sont faites. Prépare le cycle suivant : tu peux copier celui-ci en repartant de tes dernières perfs.</p>
-          <Link to={`/programs/${program.id}`}><Button variant="primary">Préparer la suite</Button></Link>
+          <p>Toutes les séances sont faites. Regarde ce qui a progressé, puis crée le cycle suivant à partir de tes dernières perfs.</p>
+          <Link to={last ? `/programs/${program.id}/bilan/${last.phase.id}` : `/programs/${program.id}`}><Button variant="primary">Voir le bilan du cycle</Button></Link>
         </Empty>
       )}
+      {(next ?? last) && <Plateaus phase={(next ?? last)!.phase} programId={program.id} />}
       {(next ?? last) && <WeekPanel program={program} place={(next ?? last)!} />}
     </Page>
   )
@@ -142,18 +144,25 @@ function WeekPanel({ program, place }: { program: ProgramWithTree; place: Place 
   const volume = useMemo(() => {
     const total = new Map<string, { planned: number; done: number }>()
     if (!sheet || !evaluator) return []
+    const add = (exercise: Exercise | undefined, field: 'planned' | 'done', n: number) => {
+      if (!exercise?.counts_in_volume) return
+      const groups: [string | null, number][] = [[exercise.primary_muscle_group, 1], ...exercise.secondary_muscle_groups.map((g): [string, number] => [g, 0.5])]
+      for (const [group, factor] of groups) {
+        if (!group) continue
+        const t = total.get(group) ?? { planned: 0, done: 0 }
+        total.set(group, { ...t, [field]: t[field] + n * factor })
+      }
+    }
     for (const row of sheet.rows) {
       const block = row.cells[place.weekIndex]
       const exercise = block && lookup.exercises.get(block.exercise_id)
       if (!block || !exercise?.counts_in_volume || block.no_sets_mode) continue
       const planned = evaluator.cell(row.key, place.weekIndex, 'sets').value ?? 0
-      const done = lookup.doneByBlock.get(block.id)?.length ?? 0
-      const add = (group: string, factor: number) => {
-        const t = total.get(group) ?? { planned: 0, done: 0 }
-        total.set(group, { planned: t.planned + planned * factor, done: t.done + done * factor })
-      }
-      if (exercise.primary_muscle_group) add(exercise.primary_muscle_group, 1)
-      for (const g of exercise.secondary_muscle_groups) add(g, 0.5)
+      add(exercise, 'planned', planned)
+    }
+    // Compte l'exercice vraiment fait, meme s'il en remplacait un autre.
+    for (const block of sheet.rows.flatMap((r) => r.cells[place.weekIndex] ?? [])) {
+      for (const s of block.no_sets_mode ? [] : (lookup.doneByBlock.get(block.id) ?? [])) add(lookup.exercises.get(lookup.exerciseOfSet(s)), 'done', 1)
     }
     return [...total].sort((a, b) => b[1].planned - a[1].planned)
   }, [sheet, evaluator, lookup, place.weekIndex])

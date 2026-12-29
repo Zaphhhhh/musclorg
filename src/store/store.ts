@@ -14,10 +14,11 @@ export interface State {
   pending: number
   offline: boolean
   canUndo: boolean
+  missing: TableName | null // premiere table absente de la base
 }
 
 let state: State = {
-  tables: emptyTables(), status: 'loading', error: null, pending: 0, offline: false, canUndo: false,
+  tables: emptyTables(), status: 'loading', error: null, pending: 0, offline: false, canUndo: false, missing: null,
 }
 const listeners = new Set<() => void>()
 let userId: string | null = null
@@ -118,7 +119,7 @@ async function fetchTable(table: TableName): Promise<unknown[]> {
       .select('*')
       .order('id')
       .range(from, from + PAGE - 1)
-    if (error) throw Object.assign(new Error(error.message), { code: error.code, status })
+    if (error) throw Object.assign(new Error(error.message), { code: error.code, status, table })
     rows.push(...data)
     if (data.length < PAGE) return rows
   }
@@ -136,14 +137,14 @@ export async function load() {
     let tables = Object.fromEntries(TABLES.map((t, i) => [t, results[i]])) as unknown as Tables
     // Le schema v2 est-il en place ? (une table vide ne permet pas de le voir)
     const blocks = tables.session_blocks
-    if (blocks.length && !('row_key' in blocks[0])) return set({ status: 'needs-migration' })
+    if (blocks.length && !('row_key' in blocks[0])) return set({ status: 'needs-migration', missing: 'gyms' })
     for (const op of queue) tables = applyOp(tables, op)
     lastLoad = Date.now()
     set({ tables, status: 'ready', offline: false })
     saveCacheSoon()
   } catch (e) {
-    const { code, status = 0, message } = e as { code?: string; status?: number; message: string }
-    if (code === 'PGRST205' || code === '42P01') set({ status: 'needs-migration' })
+    const { code, status = 0, message, table } = e as { code?: string; status?: number; message: string; table?: TableName }
+    if (code === 'PGRST205' || code === '42P01') set({ status: 'needs-migration', missing: table ?? null })
     else if (state.status === 'ready') set({ offline: isTransient(status) })
     else set({ status: 'error', error: message })
   } finally {
@@ -155,12 +156,18 @@ export async function load() {
 const forInsert = (rows: Extract<Op, { kind: 'insert' }>['rows']) =>
   rows.map(({ created_at: _c, updated_at: _u, ...row }) => row) as never
 
+const UNIQUE: Partial<Record<TableName, string>> = {
+  set_logs: 'workout_log_id,session_block_id,set_index',
+  body_weights: 'user_id,measured_on',
+}
+
 async function send(op: Op) {
   if (op.kind === 'insert') {
     // Une serie se reconnait a (seance, bloc, numero) : deux appareils peuvent
     // l'avoir creee chacun de leur cote.
-    return op.table === 'set_logs'
-      ? supabase.from(op.table).upsert(forInsert(op.rows), { onConflict: 'workout_log_id,session_block_id,set_index' })
+    const key = UNIQUE[op.table]
+    return key
+      ? supabase.from(op.table).upsert(forInsert(op.rows), { onConflict: key })
       : supabase.from(op.table).insert(forInsert(op.rows))
   }
   if (op.kind === 'update') return supabase.from(op.table).update(op.patch as never).eq('id', op.id)

@@ -29,6 +29,7 @@ export function ProgressionForm({ sheet, row, week, field, lookup, onClose }: {
   const [unit, setUnit] = useState<Rule['unit']>('abs')
   const [condition, setCondition] = useState<Rule['condition']>('always')
   const [minReps, setMinReps] = useState('8')
+  const [maxRpe, setMaxRpe] = useState('8')
   const [otherwise, setOtherwise] = useState<Rule['otherwise']>('keep')
   const [downPct, setDownPct] = useState('10')
   const [every, setEvery] = useState('1')
@@ -82,6 +83,7 @@ export function ProgressionForm({ sheet, row, week, field, lookup, onClose }: {
           line: line ? Number(line) : null, when, read: field === 'sets' ? 'plan' : read,
           sign: sign === '+' ? 1 : -1, amount: num(amount, 'Changement'), unit, condition,
           minReps: condition === 'reps' ? num(minReps, 'Reps minimum', true) : 1,
+          maxRpe: condition === 'rpe' ? num(maxRpe, 'RPE maximum') : 10,
           otherwise, downPct: otherwise === 'down' ? num(downPct, 'Baisse') : 0, every: Number(every),
         }
         patches = rulePatches(sheet, row, field, weeks, rule)
@@ -194,10 +196,13 @@ export function ProgressionForm({ sheet, row, week, field, lookup, onClose }: {
                     { value: 'always', label: 'Dans tous les cas' },
                     { value: 'success', label: 'Si toutes les séries sont réussies' },
                     { value: 'reps', label: 'Si chaque série atteint ce nombre de reps' },
+                    { value: 'rpe', label: 'Si tout est réussi sans dépasser ce RPE' },
                   ]}
                 />
                 {condition === 'reps' && <input aria-label="Reps minimum" className={small} inputMode="numeric" value={minReps} onChange={(e) => setMinReps(e.target.value)} />}
+                {condition === 'rpe' && <input aria-label="RPE maximum" className={small} inputMode="decimal" value={maxRpe} onChange={(e) => setMaxRpe(e.target.value)} />}
               </div>
+              {condition === 'rpe' && <p className="text-sm text-dim">Sans RPE noté pendant la séance, la charge n'augmente pas.</p>}
               {condition !== 'always' && (
                 <div className="flex gap-2">
                   <Select

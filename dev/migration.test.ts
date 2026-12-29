@@ -9,19 +9,21 @@ let demo: string
 let other: string
 const count = async (q: string) => Number((await db.query(q)).rows[0].n)
 const sql = readFileSync(new URL('../supabase/migration_v2.sql', import.meta.url), 'utf8')
-const KEPT = ['programs', 'weeks', 'sessions', 'session_blocks', 'workout_logs', 'set_logs']
+const sql3 = readFileSync(new URL('../supabase/migration_v3.sql', import.meta.url), 'utf8')
+const KEPT = ['profiles', 'exercises', 'programs', 'weeks', 'sessions', 'session_blocks', 'workout_logs', 'set_logs']
 const before: Record<string, unknown> = {}
 
 beforeAll(async () => {
   db = await createDb({ migrate: false })
   for (const t of KEPT) before[t] = (await db.query(`select * from ${t} order by id`)).rows
   await db.exec(sql)
+  await db.exec(sql3)
   const users = (await db.query('select id, email from auth.users order by email desc')).rows
   demo = users[0].id as string
   other = users[1].id as string
 }, 30_000)
 
-describe('migration v2', () => {
+describe('migrations v2 et v3', () => {
   it('ne modifie aucune valeur existante', async () => {
     for (const t of KEPT) {
       const rows = before[t] as Record<string, unknown>[]
@@ -38,6 +40,7 @@ describe('migration v2', () => {
     const keys = async () => (await db.query('select id, row_key from session_blocks order by id')).rows
     const first = await keys()
     await db.exec(sql)
+    await db.exec(sql3)
     expect(await keys()).toEqual(first)
   })
   it('les insertions de la v1 marchent encore', async () => {
@@ -55,5 +58,21 @@ describe('migration v2', () => {
       asUser(db, uid, (tx: Db) => tx.query('insert into exercise_variants (user_id, exercise_id, gym_id) values ($1, $2, $3)', [uid, exercise, gym]))
     await expect(variant(other)).rejects.toThrow(/row-level security/)
     await variant(demo)
+  })
+  it('chacun ne voit et ne touche que ses pesees, une par jour', async () => {
+    const add = (uid: string, owner: string, kg = 80) =>
+      asUser(db, uid, (tx: Db) => tx.query(`insert into body_weights (user_id, measured_on, weight_kg) values ($1, '2026-12-01', $2)`, [owner, kg]))
+    await add(demo, demo)
+    await expect(add(other, demo)).rejects.toThrow(/row-level security/)
+    await expect(add(demo, demo)).rejects.toThrow(/unique/)
+    await expect(add(other, other, 0)).rejects.toThrow(/check/)
+    expect((await asUser(db, other, (tx: Db) => tx.query('select * from body_weights'))).rows).toHaveLength(0)
+  })
+  it('enregistre le RPE et l\'exercice de remplacement, et protege celui-ci', async () => {
+    const set = (await db.query('select id from set_logs limit 1')).rows[0].id
+    const exercise = (await db.query(`select id from exercises where name = 'Élévations latérales'`)).rows[0].id
+    await asUser(db, demo, (tx: Db) => tx.query('update set_logs set actual_rpe = 8.5, exercise_id = $1 where id = $2', [exercise, set]))
+    await expect(db.query('update set_logs set actual_rpe = 11 where id = $1', [set])).rejects.toThrow(/check/)
+    await expect(db.query('delete from exercises where id = $1', [exercise])).rejects.toThrow(/foreign key/)
   })
 })

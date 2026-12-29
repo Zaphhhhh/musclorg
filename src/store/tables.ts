@@ -1,10 +1,11 @@
 import type { Exercise, ExerciseVariant, Gym } from '../types/exercise'
 import type { Phase, Program, Session, SessionBlock, Week } from '../types/program'
-import type { Profile } from '../types/profile'
+import type { BodyWeight, Profile } from '../types/profile'
 import type { SetLog, WorkoutLog } from '../types/workoutLog'
 
 export interface Tables {
   profiles: Profile[]
+  body_weights: BodyWeight[]
   gyms: Gym[]
   exercise_variants: ExerciseVariant[]
   exercises: Exercise[]
@@ -20,12 +21,12 @@ export type TableName = keyof Tables
 export type Row<T extends TableName> = Tables[T][number]
 
 export const TABLES: TableName[] = [
-  'profiles', 'gyms', 'exercise_variants', 'exercises', 'programs', 'phases',
+  'profiles', 'gyms', 'body_weights', 'exercise_variants', 'exercises', 'programs', 'phases',
   'weeks', 'sessions', 'session_blocks', 'workout_logs', 'set_logs',
 ]
 
 export const emptyTables = (): Tables => ({
-  profiles: [], gyms: [], exercise_variants: [], exercises: [], programs: [], phases: [],
+  profiles: [], body_weights: [], gyms: [], exercise_variants: [], exercises: [], programs: [], phases: [],
   weeks: [], sessions: [], session_blocks: [], workout_logs: [], set_logs: [],
 })
 

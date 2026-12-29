@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import { selectLookup } from '../store/select'
+import { applyOp, emptyTables, insert, type Tables } from '../store/tables'
+import { buildSheet } from '../sheet/model'
+import { createEvaluator } from '../sheet/evaluate'
+import { cycleReport } from '../sheet/report'
+import type { PhaseWithWeeks } from '../types/program'
+import { toCsv } from './export'
+import { outingsOf } from './history'
+import { plateauOf } from './plateau'
+import { warmupSets } from './warmup'
+
+// Une ligne "bench" sur plusieurs semaines. done[w] = series faites, null = pas fait.
+type Done = { reps: number; kg: number | null; exercise_id?: string; comment?: string }[] | null
+function world(done: Done[], opts: { plan?: number; bodyweight?: boolean; deload?: number[]; weights?: [string, number][] } = {}) {
+  const day = (w: number) => new Date(Date.UTC(2026, 9, 5 + w * 7)).toISOString().slice(0, 10) // des lundis
+  const t = emptyTables() as unknown as Record<keyof Tables, unknown[]>
+  t.exercises = [
+    { id: 'bench', name: 'Développé', uses_bodyweight: opts.bodyweight ?? false, counts_in_volume: true, secondary_muscle_groups: [] },
+    { id: 'autre', name: 'Machine; convergente', uses_bodyweight: false, counts_in_volume: true, secondary_muscle_groups: [] },
+  ]
+  t.programs = [{ id: 'prog', name: 'Force', created_at: '' }]
+  t.phases = [{ id: 'ph', program_id: 'prog', name: 'Bloc 1', order_index: 0 }]
+  t.body_weights = (opts.weights ?? []).map(([measured_on, weight_kg], i) => ({ id: `bw${i}`, measured_on, weight_kg }))
+  done.forEach((sets, w) => {
+    t.weeks.push({ id: `w${w}`, phase_id: 'ph', week_number: w + 1, is_deload: opts.deload?.includes(w + 1) ?? false })
+    t.sessions.push({ id: `s${w}`, week_id: `w${w}`, slot_key: 'push', name: 'Push', order_index: 0 })
+    t.session_blocks.push({ id: `b${w}`, session_id: `s${w}`, row_key: 'r', exercise_id: 'bench', order_index: 0, sets: 2, reps: 8, weight: opts.plan ?? 80, weight_mode: 'fixed', formulas: {}, no_sets_mode: false })
+    if (!sets) return
+    t.workout_logs.push({ id: `l${w}`, session_id: `s${w}`, performed_on: day(w), gym_id: null })
+    sets.forEach((s, i) => t.set_logs.push({
+      id: `x${w}${i}`, workout_log_id: `l${w}`, session_block_id: `b${w}`, set_index: i, completed: true, actual_reps: s.reps, actual_weight: s.kg,
+      planned_reps: 8, planned_weight: s.exercise_id ? null : (opts.plan ?? 80), planned_ref_weight: s.exercise_id ? null : (opts.plan ?? 80),
+      actual_rpe: null, exercise_id: s.exercise_id ?? null, comment: s.comment ?? null, created_at: `${w}${i}`,
+    }))
+  })
+  const tables = t as unknown as Tables
+  const lookup = selectLookup(tables)
+  const phase = {
+    ...tables.phases[0],
+    weeks: tables.weeks.map((w) => ({ ...w, sessions: tables.sessions.filter((s) => s.week_id === w.id).map((s) => ({ ...s, session_blocks: tables.session_blocks.filter((b) => b.session_id === s.id) })) })),
+  } as PhaseWithWeeks
+  const sheet = buildSheet(phase)
+  const evaluator = createEvaluator(sheet, (id) => lookup.actuals.get(id) ?? null, () => null)
+  return { tables, lookup, sheet, evaluator, today: day(done.length - 1), day }
+}
+const two = (reps: number, kg: number | null): Done => [{ reps, kg }, { reps, kg }]
+
+describe('stagnation', () => {
+  const stuck = (done: Done[], deload: number[] = [], late = false) => {
+    const { lookup, today } = world(done, { deload })
+    const ids = new Set(deload.map((n) => `s${n - 1}`))
+    return plateauOf(outingsOf('bench', lookup), (s) => ids.has(s), late ? '2027-03-01' : today) != null
+  }
+  it('trois semaines sans mieux', () => {
+    expect(stuck([two(8, 80), two(8, 80), two(8, 80), two(7, 80)])).toBe(true)
+  })
+  it('une rep de plus est un progres', () => {
+    expect(stuck([two(8, 80), two(8, 80), two(8, 80), two(9, 80)])).toBe(false)
+  })
+  it('pas assez de recul, decharge ignoree, ou exercice abandonne', () => {
+    expect(stuck([two(8, 80), two(8, 80), two(8, 80)])).toBe(false)
+    expect(stuck([two(8, 80), two(8, 80), two(8, 60), two(8, 80)], [3])).toBe(false)
+    expect(stuck([two(8, 80), two(8, 80), two(8, 80), two(8, 80)], [], true)).toBe(false)
+  })
+  it('un cycle reparti plus bas qui remonte n\'est pas une stagnation', () => {
+    expect(stuck([two(8, 100), two(8, 80), two(8, 85), two(8, 90)])).toBe(false)
+  })
+})
+
+describe('exercice remplace', () => {
+  const done: Done[] = [two(8, 80), [{ reps: 10, kg: 50, exercise_id: 'autre' }, { reps: 10, kg: 50, exercise_id: 'autre' }]]
+  it('compte pour celui qui a ete fait, pas pour celui du programme', () => {
+    const { lookup } = world(done)
+    expect(outingsOf('bench', lookup)).toHaveLength(1)
+    expect(outingsOf('autre', lookup).map((o) => o.raw.top)).toEqual([50])
+    expect(lookup.actuals.get('b1')).toMatchObject({ kg: null, sets: 0 })
+  })
+})
+
+describe('poids du corps', () => {
+  it('s\'ajoute au lest, a la pesee connue ce jour-la', () => {
+    const { lookup, day } = world([two(5, null), two(5, 10)], { bodyweight: true, weights: [['2026-10-01', 80], ['2026-10-12', 82]] })
+    expect(outingsOf('bench', lookup).map((o) => o.ref.top)).toEqual([80, 92])
+    expect(lookup.bodyWeightAt(day(0))).toBe(80)
+    expect(lookup.bodyWeightAt('2020-01-01')).toBe(80)
+  })
+})
+
+describe('bilan de cycle', () => {
+  it('compare le debut et la fin, sans la decharge', () => {
+    const { sheet, evaluator, lookup } = world([two(8, 80), [{ reps: 8, kg: 88 }, { reps: 6, kg: 80 }], two(8, 60), null], { deload: [3] })
+    const r = cycleReport(sheet, evaluator, lookup)
+    expect(r.sessions).toEqual({ done: 3, total: 4 })
+    expect(r.sets).toEqual({ done: 6, total: 8 })
+    expect(r.met).toEqual({ done: 1, total: 3 })
+    expect(r.rows[0].gain).toBeCloseTo(0.1)
+    expect(r.rows[0].end).toMatchObject({ kg: 88, week: 1 })
+    expect(r.rows[0].planned).toMatchObject({ kg: 80, reps: 8 })
+    expect(r.volume).toBe(80 * 16 + 88 * 8 + 80 * 6 + 60 * 16)
+  })
+})
+
+describe('echauffement', () => {
+  it('monte vers la charge de travail, au pas de la salle', () => {
+    expect(warmupSets(null, 100, 2.5)).toEqual([{ reps: 8, kg: 40 }, { reps: 5, kg: 60 }, { reps: 3, kg: 80 }])
+    expect(warmupSets(null, 10, 5)).toEqual([{ reps: 8, kg: 5 }])
+    expect(warmupSets(null, null, 5)).toEqual([])
+  })
+})
+
+describe('export', () => {
+  it('une ligne par serie, lisible par un Excel francais et sans formule injectee', () => {
+    const { tables, lookup } = world([[{ reps: 8, kg: 82.5, comment: '=1+1' }, { reps: 8, kg: 40, exercise_id: 'autre', comment: 'a; "b"' }]])
+    const lines = toCsv(tables, lookup).split('\r\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[1]).toBe("2026-10-05;Force;Bloc 1;1;Push;;Développé;;1;8;80;8;82,5;;82,5;;'=1+1")
+    expect(lines[2]).toContain('"Machine; convergente";Développé;2;8;;8;40;')
+    expect(lines[2]).toContain('"a; ""b"""')
+  })
+})
+
+it('une pesee ajoutee est visible tout de suite', () => {
+  const row = { id: 'a', user_id: 'u', measured_on: '2026-12-01', weight_kg: 79, created_at: '' }
+  expect(selectLookup(applyOp(emptyTables(), insert('body_weights', [row]))).bodyWeightAt('2026-12-02')).toBe(79)
+})

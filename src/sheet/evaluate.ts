@@ -7,8 +7,9 @@ import type { Sheet, SheetRow } from './model'
 export interface Actual {
   kg: number | null
   reps: number | null // la serie la plus faible : "toutes les series ont atteint N"
-  sets: number
-  bySet?: ({ kg: number | null; reps: number | null } | undefined)[] // range par numero de serie
+  rpe?: number | null // la serie la plus dure
+  sets: number // 0 : l'exercice a ete remplace ce jour-la
+  bySet?: ({ kg: number | null; reps: number | null; rpe?: number | null } | undefined)[] // range par numero de serie
 }
 
 export interface CellResult {
@@ -114,10 +115,23 @@ export function createEvaluator(
     return planned.every((p, i) => reps(i) >= (p.reps ?? 0)) ? 1 : 0
   }
 
+  // RPE ressenti. Pas encore fait : on suppose l'effort prevu, ou facile sans
+  // cible. Fait sans RPE note : 10, pour ne pas augmenter la charge a l'aveugle.
+  function effort(row: SheetRow, week: number, set: number | null): number {
+    const block = row.cells[week]
+    if (!block) throw new FormulaError(`La cellule L${row.line}, S${week + 1} est vide.`)
+    const actual = actualOf(block.id)
+    if (actual) return (set == null ? actual.rpe : actual.bySet?.[set - 1]?.rpe) ?? 10
+    const aims = (set == null ? (block.set_intensity ?? []).slice(0, block.sets) : [block.set_intensity?.[set - 1]])
+      .flatMap((i) => (i ? [i.type === 'rpe' ? i.value : 10 - i.value] : []))
+    return aims.length ? Math.max(...aims) : 0
+  }
+
   // `at` : serie en cours de calcul. On ne lit serie par serie que si la
   // source prevoit des valeurs differentes ; sinon une seule valeur suffit.
   function read(row: SheetRow, week: number, metric: Metric, set: number | null = null, at: number | null = null): number {
     if (metric === 'ok') return succeeded(row, week)
+    if (metric === 'rpe') return effort(row, week, set)
     if (metric === 'reel' || metric === 'rreps') {
       const block = row.cells[week]
       const actual = block && actualOf(block.id)

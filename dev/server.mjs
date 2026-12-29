@@ -12,7 +12,10 @@ export async function createDb({ migrate = true } = {}) {
   const db = new PGlite()
   await db.exec(sql('./schema_v1.sql'))
   await db.exec(sql('./seed_v1.sql'))
-  if (migrate) await db.exec(sql('../supabase/migration_v2.sql'))
+  if (migrate) {
+    await db.exec(sql('../supabase/migration_v2.sql'))
+    await db.exec(sql('../supabase/migration_v3.sql'))
+  }
   return db
 }
 

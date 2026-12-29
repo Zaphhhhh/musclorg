@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CheckIcon, MoreIcon, PlusIcon } from '../components/icons'
+import { CheckIcon, MoreIcon, PlusIcon, SwapIcon } from '../components/icons'
 import { Button, Empty, Plate } from '../components/ui'
 import { fmt, fmtDate } from '../lib/format'
 import { toGym } from '../lib/gyms'
@@ -418,7 +418,16 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
     }
 
     let real = <span className="text-dim/40">·</span>
-    if (done) {
+    const swapped = done?.find((s) => s.exercise_id && s.exercise_id !== block.exercise_id)
+    if (done && swapped) {
+      const name = `Remplacé par ${lookup.exercises.get(swapped.exercise_id!)?.name ?? 'un autre exercice'}`
+      real = (
+        <span className="flex items-center justify-center gap-1.5 whitespace-nowrap text-dim" title={name}>
+          <SwapIcon size={14} /><span className="sr-only">{name}</span>
+          <span className="narrow text-[13px]">{shortReps(done.map((s) => ({ reps: s.actual_reps, kg: null })))}</span>
+        </span>
+      )
+    } else if (done) {
       const planned = evaluator!.plannedSets(row.key, week)
       const actual = lookup.actuals.get(block.id)
       const met =
@@ -455,7 +464,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         ) : (
           FIELDS.map(cell)
         )}
-        <td className={`real px-1! text-center ${['reel', 'rreps', 'ok'].some((m) => sources.has(`${row.key}|${week}|${m}`)) ? 'source' : ''}`}>
+        <td className={`real px-1! text-center ${['reel', 'rreps', 'ok', 'rpe'].some((m) => sources.has(`${row.key}|${week}|${m}`)) ? 'source' : ''}`}>
           {real}
         </td>
       </Fragment>

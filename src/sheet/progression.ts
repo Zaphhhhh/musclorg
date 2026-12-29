@@ -14,8 +14,9 @@ export interface Rule {
   sign: 1 | -1
   amount: number
   unit: 'abs' | 'pct'
-  condition: 'always' | 'success' | 'reps'
+  condition: 'always' | 'success' | 'reps' | 'rpe'
   minReps: number
+  maxRpe: number
   otherwise: 'keep' | 'down'
   downPct: number
   every: number // augmente une semaine choisie sur N
@@ -27,7 +28,7 @@ export type Patches = Map<number, Partial<SessionBlock>>
 
 function refTo(rule: Rule, column: string): string {
   const base = `${rule.when}${rule.line == null ? '' : `L${rule.line}`}`
-  if (base === 'prec' && ['réel', 'rreps', 'réussi'].includes(column)) return column
+  if (base === 'prec' && ['réel', 'rreps', 'réussi', 'rpe'].includes(column)) return column
   return column ? `${base}.${column}` : base
 }
 
@@ -40,7 +41,10 @@ export function ruleFormula(rule: Rule, field: PlanField): string {
   const from = source(rule, field)
   const next = rule.amount ? `${from}${rule.sign < 0 ? '-' : '+'}${fmt(rule.amount)}${rule.unit === 'pct' ? '%' : ''}` : from
   if (rule.condition === 'always') return `=${next}`
-  const test = rule.condition === 'success' ? refTo(rule, 'réussi') : `${refTo(rule, 'rreps')}>=${fmt(rule.minReps)}`
+  const test =
+    rule.condition === 'success' ? refTo(rule, 'réussi')
+      : rule.condition === 'reps' ? `${refTo(rule, 'rreps')}>=${fmt(rule.minReps)}`
+        : `ET(${refTo(rule, 'réussi')}; ${refTo(rule, 'rpe')}<=${fmt(rule.maxRpe)})`
   return `=SI(${test}; ${next}; ${rule.otherwise === 'down' ? `${from}-${fmt(rule.downPct)}%` : from})`
 }
 

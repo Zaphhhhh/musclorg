@@ -53,6 +53,8 @@ export interface Exercise {
   // Si faux, les series de cet exo ne comptent pas dans le volume
   // hebdo par groupe musculaire du dashboard.
   counts_in_volume: boolean
+  // Tractions, dips... : le poids du corps s'ajoute a la charge dans les courbes
+  uses_bodyweight: boolean
   created_at: string
   updated_at: string
 }

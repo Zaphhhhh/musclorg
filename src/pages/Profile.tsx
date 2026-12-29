@@ -2,7 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { Button, Input, NumberField, Page, Select, Label } from '../components/ui'
 import { supabase } from '../lib/supabase'
 import { authError } from '../store/auth'
-import { useStore } from '../store/hooks'
+import { saveBodyWeight } from '../store/actions'
+import { useLookup, useStore } from '../store/hooks'
+import { download, toBackup, toCsv } from '../lib/export'
+import { plural, todayISO } from '../lib/format'
 import { mutate } from '../store/store'
 import { update } from '../store/tables'
 import { EXPERIENCE_LABELS, EXPERIENCE_LEVELS, GOALS, SEX_OPTIONS, SPORTS, accented, type Profile } from '../types/profile'
@@ -25,11 +28,30 @@ export default function ProfilePage() {
       }
     >
       {profile && <ProfileForm key={profile.id} profile={profile} />}
+      <ExportSection />
       <div className="grid gap-8 border-t border-line pt-6 md:grid-cols-2">
         <AccountForm kind="email" />
         <AccountForm kind="password" />
       </div>
     </Page>
+  )
+}
+
+function ExportSection() {
+  const { tables } = useStore()
+  const lookup = useLookup()
+  const sets = tables.set_logs.filter((s) => s.completed).length
+  return (
+    <section className="flex flex-col gap-3 border-t border-line pt-6">
+      <h2 className="text-lg">Exporter tes données</h2>
+      <p className="max-w-prose text-[15px] leading-relaxed text-dim">
+        Le tableau contient {plural(sets, 'série')}, une par ligne, et s'ouvre dans Excel. La sauvegarde contient tout, programmes et formules compris.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={!sets} onClick={() => download('csv', toCsv(tables, lookup))}>Tableau des séries (CSV)</Button>
+        <Button onClick={() => download('json', toBackup(tables))}>Sauvegarde complète (JSON)</Button>
+      </div>
+    </section>
   )
 }
 
@@ -42,8 +64,10 @@ function ProfileForm({ profile }: { profile: Profile }) {
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const { id: _id, created_at: _c, updated_at: _u, ...data } = draft
-    mutate([update('profiles', profile.id, data)])
+    const { id: _id, created_at: _c, updated_at: _u, weight_kg, ...data } = draft
+    mutate([update('profiles', profile.id, weight_kg == null ? { ...data, weight_kg } : data)])
+    // Un poids change ici est une pesee du jour, pour garder l'historique.
+    if (weight_kg != null && weight_kg > 0 && weight_kg !== profile.weight_kg) saveBodyWeight(todayISO(), weight_kg)
     setSaved(true)
   }
   const sports = draft.sports ?? []

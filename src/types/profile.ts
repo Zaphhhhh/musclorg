@@ -63,3 +63,11 @@ export interface Profile {
 export type ProfileInput = Partial<
   Omit<Profile, 'id' | 'created_at' | 'updated_at'>
 >
+
+export interface BodyWeight {
+  id: string
+  user_id: string
+  measured_on: string // YYYY-MM-DD
+  weight_kg: number
+  created_at: string
+}

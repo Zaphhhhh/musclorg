@@ -24,6 +24,9 @@ export interface SetLog {
   planned_weight: number | null
   // ...et la meme charge dans l'unite du programme
   planned_ref_weight: number | null
+  actual_rpe: number | null
+  // Exercice fait a la place de celui du programme, null = celui prevu
+  exercise_id: string | null
   completed: boolean
   comment: string | null
   created_at: string

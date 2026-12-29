@@ -3,6 +3,7 @@ import type {
   PeriodizationType, PhaseWithWeeks, PlanField, Program, ProgramWithTree, Session, SessionBlock, Week,
 } from '../types/program'
 import type { SetLog, WorkoutLog } from '../types/workoutLog'
+import type { BodyWeight } from '../types/profile'
 import { GYM_COLORS } from '../lib/gyms'
 import { round } from '../lib/format'
 import { dropWeek, remapRows } from '../sheet/formula'
@@ -10,7 +11,7 @@ import type { Evaluator } from '../sheet/evaluate'
 import { shiftLoad } from '../sheet/edit'
 import type { Sheet, SheetRow, SheetSlot } from '../sheet/model'
 import { currentUserId, getState, mutate } from './store'
-import { selectLookup } from './hooks'
+import { selectLookup } from './select'
 import { insert, remove, update, type Op } from './tables'
 
 const uid = () => crypto.randomUUID()
@@ -22,7 +23,7 @@ export function createExercise(name: string, group: MuscleGroup | null, extra: P
   const exercise: Exercise = {
     id: uid(), user_id: currentUserId(), name, primary_muscle_group: group, secondary_muscle_groups: [],
     default_sets: null, default_reps: null, default_weight: null, default_rest_seconds: null,
-    warmup_enabled: false, warmup_config: null, pr_weight: null, pr_reps: null, counts_in_volume: true,
+    warmup_enabled: false, warmup_config: null, pr_weight: null, pr_reps: null, counts_in_volume: true, uses_bodyweight: false,
     created_at: now(), updated_at: now(), ...extra,
   }
   mutate([insert('exercises', [exercise])])
@@ -431,10 +432,38 @@ export function saveSet(log: WorkoutLog, blockId: string, index: number, patch: 
     insert('set_logs', [{
       id: uid(), workout_log_id: log.id, session_block_id: blockId, set_index: index,
       actual_reps: null, actual_weight: null, planned_reps: null, planned_weight: null, planned_ref_weight: null,
-      completed: false, comment: null, created_at: now(), updated_at: now(), ...patch,
+      actual_rpe: null, exercise_id: null, completed: false, comment: null, created_at: now(), updated_at: now(), ...patch,
     }]),
   ])
 }
 
 export const updateLog = (id: string, patch: Partial<WorkoutLog>) => mutate([update('workout_logs', id, patch)])
 export const deleteLog = (id: string) => mutate([remove('workout_logs', [id])])
+
+// --- Poids de corps ---
+
+// Le profil garde toujours la pesee la plus recente.
+function withProfileWeight(weights: BodyWeight[]): Op[] {
+  const profile = getState().tables.profiles[0]
+  const latest = [...weights].sort((a, b) => b.measured_on.localeCompare(a.measured_on))[0]
+  return profile && latest && profile.weight_kg !== latest.weight_kg
+    ? [update('profiles', profile.id, { weight_kg: latest.weight_kg })]
+    : []
+}
+
+export function saveBodyWeight(date: string, kg: number) {
+  const { body_weights } = getState().tables
+  const existing = body_weights.find((w) => w.measured_on === date)
+  const row: BodyWeight = existing
+    ? { ...existing, weight_kg: kg }
+    : { id: uid(), user_id: currentUserId(), measured_on: date, weight_kg: kg, created_at: now() }
+  mutate([
+    existing ? update('body_weights', existing.id, { weight_kg: kg }) : insert('body_weights', [row]),
+    ...withProfileWeight([...body_weights.filter((w) => w !== existing), row]),
+  ])
+}
+
+export function deleteBodyWeight(id: string) {
+  const rest = getState().tables.body_weights.filter((w) => w.id !== id)
+  mutate([remove('body_weights', [id]), ...withProfileWeight(rest)])
+}
