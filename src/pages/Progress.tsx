@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { BodyWeightView } from '../components/BodyWeight'
 import { Button, Checkbox, Empty, GymLabel, Page, Plate, Segmented, Select, ask } from '../components/ui'
 import { fmt, fmtDate, fmtDuration, fromISO, plural, round, todayISO } from '../lib/format'
 import { outingsOf, weeklySets, type Measure, type Outing } from '../lib/history'
@@ -20,17 +21,18 @@ const MEASURES: Record<Measure, string> = { top: 'Charge max', rm: '1RM estimé'
 
 export default function ProgressPage() {
   const [params, setParams] = useSearchParams()
-  const view = params.get('vue') === 'journal' ? 'journal' : 'courbes'
+  const asked = params.get('vue')
+  const view = asked === 'journal' || asked === 'poids' ? asked : 'courbes'
   const lookup = useLookup()
   return (
     <Page title="Progrès">
       <div>
         <Segmented
-          label="Affichage" value={view} onChange={(v) => setParams(v === 'journal' ? { vue: v } : {}, { replace: true })}
-          options={[{ value: 'courbes', label: 'Graphiques' }, { value: 'journal', label: 'Journal' }]}
+          label="Affichage" value={view} onChange={(v) => setParams(v === 'courbes' ? {} : { vue: v }, { replace: true })}
+          options={[{ value: 'courbes', label: 'Graphiques' }, { value: 'journal', label: 'Journal' }, { value: 'poids', label: 'Poids de corps' }]}
         />
       </div>
-      {lookup.setsByLog.size === 0 ? (
+      {view === 'poids' ? <BodyWeightView /> : lookup.setsByLog.size === 0 ? (
         <Empty title="Pas encore de séance enregistrée">
           <p>Tes courbes démarrent dès ta première série validée en mode entraînement.</p>
           <Link to="/"><Button variant="primary">Voir la prochaine séance</Button></Link>
@@ -48,9 +50,8 @@ function Charts() {
 
   const done = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const blockId of lookup.doneByBlock.keys()) {
-      const id = lookup.exerciseOf.get(blockId)
-      if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+    for (const sets of lookup.doneByBlock.values()) {
+      for (const id of new Set(sets.map(lookup.exerciseOfSet))) counts.set(id, (counts.get(id) ?? 0) + 1)
     }
     return exercises.filter((e) => counts.has(e.id)).sort((a, b) => counts.get(b.id)! - counts.get(a.id)! || a.name.localeCompare(b.name))
   }, [exercises, lookup])
@@ -93,6 +94,13 @@ function Charts() {
         {cycle
           ? <CycleChart key={cycle.id} phase={cycle} exerciseId={exercise.id} outings={shown} measure={measure} mode={mode} gyms={gyms} />
           : <HistoryChart outings={shown} measure={measure} mode={mode} gyms={gyms} />}
+        {exercise.uses_bodyweight && (
+          <p className="text-sm text-dim">
+            {lookup.bodyWeightAt(todayISO()) != null
+              ? 'Poids du corps compris, à la pesée la plus proche de chaque séance.'
+              : <>Ton poids de corps manque : <Link to="/history?vue=poids" className="text-link underline">ajoute une pesée</Link> pour qu'il compte.</>}
+          </p>
+        )}
         {hasConversion && (
           <Checkbox label="Ramener toutes les salles aux charges du programme" checked={converted} onChange={setConverted} />
         )}
@@ -149,14 +157,17 @@ function HistoryChart({ outings, measure, mode, gyms }: { outings: Outing[]; mea
 function CycleChart({ phase, exerciseId, outings, measure, mode, gyms }: {
   phase: PhaseWithWeeks; exerciseId: string; outings: Outing[]; measure: Measure; mode: 'raw' | 'ref'; gyms: Gym[]
 }) {
-  const { sheet, evaluator } = useSheet(phase)
+  const { sheet, evaluator, lookup } = useSheet(phase)
+  const heavy = lookup.exercises.get(exerciseId)?.uses_bodyweight
+  const body = (heavy && lookup.bodyWeightAt(todayISO())) || 0
   if (!sheet || !evaluator) return null
   const points = sheet.weeks.map((week, w): Point => {
     const plans = sheet.rows
       .filter((r) => r.cells[w]?.exercise_id === exerciseId)
       .map((r) => evaluator.plannedSets(r.key, w))
-      .filter((sets) => sets.some((s) => s.kg != null))
-    const score = (sets: { kg: number | null; reps: number | null }[]) => {
+      .filter((sets) => body > 0 || sets.some((s) => s.kg != null))
+    const score = (planned: { kg: number | null; reps: number | null }[]) => {
+      const sets = body ? planned.map((s) => ({ ...s, kg: (s.kg ?? 0) + body })) : planned
       if (measure === 'top') return Math.max(...sets.map((s) => s.kg ?? 0))
       if (measure === 'rm') return Math.max(...sets.map((s) => (s.kg != null ? (estimate1RM(s.kg, s.reps) ?? 0) : 0)))
       return sets.reduce((n, s) => n + (s.kg ?? 0) * (s.reps ?? 0), 0)
@@ -348,7 +359,7 @@ function Journal() {
     <div className="flex flex-col gap-3">
       {logs.slice(0, limit).map((log) => {
         const sets = (lookup.setsByLog.get(log.id) ?? []).filter((s) => s.completed).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.set_index - b.set_index)
-        const blocks = [...groupBy(sets, (s) => s.session_block_id)]
+        const blocks = [...groupBy(sets, (s) => `${s.session_block_id}:${lookup.exerciseOfSet(s)}`)]
         const ratings = [['Intensité', log.intensity_rating], ['Durée', log.duration_rating], ['Exos', log.relevance_rating]].filter(([, v]) => v != null)
         const name = names.get(log.session_id) ?? 'Séance'
         return (
@@ -362,15 +373,18 @@ function Journal() {
               </p>
             </header>
             <ul className="flex flex-col gap-2 text-[15px]">
-              {blocks.map(([blockId, list]) => {
-                const exerciseId = lookup.exerciseOf.get(blockId) ?? ''
+              {blocks.map(([key, list]) => {
+                const exerciseId = lookup.exerciseOfSet(list[0])
+                const instead = list[0].exercise_id ? lookup.exercises.get(lookup.exerciseOf.get(list[0].session_block_id) ?? '')?.name : null
+                const rpes = list.map((s) => s.actual_rpe).filter((r) => r != null)
                 const missed = list.some((s) => (s.actual_reps ?? 0) < (s.planned_reps ?? 0) || (s.actual_weight ?? 0) < (s.planned_weight ?? 0))
                 return (
-                  <li key={blockId}>
+                  <li key={key}>
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                      <span>{lookup.variantOf(exerciseId, log.gym_id)?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice'}</span>
+                      <span>{lookup.variantOf(exerciseId, log.gym_id)?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice'}{instead && <span className="text-sm text-dim"> à la place de {instead}</span>}</span>
                       <span className={missed ? 'text-warn' : ''}>
                         {list.some((s) => s.actual_reps != null) ? summarize(list.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight }))) : 'Fait'}
+                        {rpes.length > 0 && <span className="ml-2 text-sm text-dim">RPE {rpes.map(fmt).join('/')}</span>}
                         {missed && <span className="ml-2 text-sm text-dim">prévu {summarize(list.map((s) => ({ reps: s.planned_reps, kg: s.planned_weight })))}</span>}
                       </span>
                     </div>

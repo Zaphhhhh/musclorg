@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ExercisePicker } from '../components/ExercisePicker'
-import { Button, Checkbox, Empty, GymLabel, Input, Modal, NumberField, Page, Plate, Segmented, Select, ask } from '../components/ui'
+import { MinusIcon, PlusIcon } from '../components/icons'
+import { Button, Checkbox, Empty, GymLabel, IconButton, Input, Modal, NumberField, Page, Plate, Segmented, Select, ask } from '../components/ui'
 import { fmt, norm, plural } from '../lib/format'
+import { DEFAULT_WARMUP } from '../lib/warmup'
 import { describeVariant, estimate1RM, GYM_COLORS, toGym } from '../lib/gyms'
 import {
   createGym, deleteExercise, deleteGym, deleteVariant, saveVariant, updateExercise, updateGym,
@@ -98,11 +100,11 @@ function ExerciseList({ onEdit }: { onEdit: (id: string) => void }) {
 function ExerciseForm({ exercise, onClose }: { exercise: Exercise; onClose: () => void }) {
   const gyms = useGyms()
   const lookup = useLookup()
-  const { session_blocks } = useTables()
+  const { session_blocks, set_logs } = useTables()
   const [draft, setDraft] = useState(exercise)
   const [variantGym, setVariantGym] = useState<Gym | null>(null)
   const patch = (p: Partial<Exercise>) => setDraft((d) => ({ ...d, ...p }))
-  const used = session_blocks.some((b) => b.exercise_id === exercise.id)
+  const used = session_blocks.some((b) => b.exercise_id === exercise.id) || set_logs.some((s) => s.exercise_id === exercise.id)
 
   const save = () => {
     const { id: _id, user_id: _u, created_at: _c, updated_at: _up, ...data } = draft
@@ -118,7 +120,7 @@ function ExerciseForm({ exercise, onClose }: { exercise: Exercise; onClose: () =
       footer={
         <>
           <Button
-            variant="danger" className="mr-auto" disabled={used} title={used ? 'Utilisé dans un programme' : undefined}
+            variant="danger" className="mr-auto" disabled={used} title={used ? 'Utilisé dans un programme ou une séance' : undefined}
             onClick={async () => {
               if (await ask({ title: `Supprimer ${exercise.name} ?`, body: 'Ses équivalences seront supprimées aussi.', action: 'Supprimer' })) {
                 deleteExercise(exercise.id)
@@ -192,9 +194,37 @@ function ExerciseForm({ exercise, onClose }: { exercise: Exercise; onClose: () =
             <NumberField label="Repos" unit="s" value={draft.default_rest_seconds} onChange={(v) => patch({ default_rest_seconds: v })} />
           </div>
         </details>
+        <WarmupFields draft={draft} patch={patch} />
+        <Checkbox
+          label={<>Mon poids de corps compte dans la charge<span className="block text-[13px] text-dim">Tractions, dips… Note seulement le lest en séance, ou laisse vide.</span></>}
+          checked={draft.uses_bodyweight ?? false} onChange={(v) => patch({ uses_bodyweight: v })}
+        />
         <Checkbox label="Compte dans le volume par muscle" checked={draft.counts_in_volume} onChange={(v) => patch({ counts_in_volume: v })} />
       </div>
     </Modal>
+  )
+}
+
+function WarmupFields({ draft, patch }: { draft: Exercise; patch: (p: Partial<Exercise>) => void }) {
+  const steps = draft.warmup_config?.steps?.length ? draft.warmup_config.steps : DEFAULT_WARMUP
+  const setSteps = (next: typeof steps) => patch({ warmup_config: { steps: next } })
+  return (
+    <div>
+      <Checkbox label="Proposer des séries d'échauffement" checked={draft.warmup_enabled} onChange={(v) => patch({ warmup_enabled: v })} />
+      {draft.warmup_enabled && (
+        <div className="flex flex-col gap-2 rounded-md bg-raised p-3">
+          {steps.map((s, i) => (
+            <div key={i} className="flex items-end gap-2">
+              <NumberField label="Charge" unit="%" value={s.pct} onChange={(v) => setSteps(steps.map((x, k) => (k === i ? { ...x, pct: v ?? 0 } : x)))} />
+              <NumberField label="Reps" value={s.reps} onChange={(v) => setSteps(steps.map((x, k) => (k === i ? { ...x, reps: Math.round(v ?? 0) } : x)))} />
+              <IconButton label={`Retirer le palier ${i + 1}`} disabled={steps.length === 1} onClick={() => setSteps(steps.filter((_, k) => k !== i))}><MinusIcon /></IconButton>
+            </div>
+          ))}
+          <Button size="sm" variant="ghost" className="self-start" onClick={() => setSteps([...steps, { pct: 90, reps: 1 }])}><PlusIcon size={16} /> Palier</Button>
+          <p className="text-[13px] text-dim">En % de la charge de travail du jour, arrondi au pas de la salle.</p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -208,7 +238,7 @@ function suggestRatio(exercise: Exercise, gym: Gym, lookup: Lookup): { ratio: nu
     const best = Math.max(
       0,
       ...(lookup.setsByLog.get(log.id) ?? [])
-        .filter((s) => s.completed && s.actual_weight != null && lookup.exerciseOf.get(s.session_block_id) === exercise.id)
+        .filter((s) => s.completed && s.actual_weight != null && lookup.exerciseOfSet(s) === exercise.id)
         .map((s) => estimate1RM(s.actual_weight!, s.actual_reps) ?? 0)
     )
     if (best > 0) list.push(best)

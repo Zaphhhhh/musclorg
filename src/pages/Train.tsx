@@ -1,26 +1,32 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { BackIcon, CheckIcon, MinusIcon, NoteIcon, PlusIcon } from '../components/icons'
+import { ExercisePicker } from '../components/ExercisePicker'
+import { BackIcon, CheckIcon, MinusIcon, MuteIcon, NoteIcon, PlusIcon, SoundIcon, SwapIcon } from '../components/icons'
 import { Button, Empty, IconButton, Modal, Page, GymLabel, Plate } from '../components/ui'
 import { lastGym, rememberGym } from '../lib/current'
 import { fmt, fmtClock, fmtDate, fmtDuration, parseNum, todayISO } from '../lib/format'
 import { recentOutings } from '../lib/history'
 import { DEFAULT_STEP, logRefWeight, toGym } from '../lib/gyms'
+import { rememberSound, scheduleChime, soundOn, unlockSound } from '../lib/sound'
+import { warmupSets } from '../lib/warmup'
 import { summarize } from '../sheet/summary'
 import { useSheet } from '../sheet/useSheet'
 import { ensureLog, saveSet, updateExercise, updateLog } from '../store/actions'
-import { useGyms, usePrograms, type Lookup } from '../store/hooks'
+import { groupBy, useGyms, usePrograms, type Lookup } from '../store/hooks'
 import type { PlannedSet } from '../sheet/evaluate'
-import type { ExerciseVariant, Gym } from '../types/exercise'
+import type { Exercise, ExerciseVariant, Gym } from '../types/exercise'
 import type { PhaseWithWeeks, SessionBlock } from '../types/program'
 import type { SetLog } from '../types/workoutLog'
 
 interface Step {
   block: SessionBlock
+  exercise: Exercise | undefined // celui du jour, remplacement compris
+  replaces: string | null // nom de l'exercice prevu quand il est remplace
   name: string
   original: string | null // nom au programme quand la salle a sa propre version
   variant: ExerciseVariant | null
-  sets: (PlannedSet & { gymKg: number | null })[]
+  // `lastKg` : pour un remplacant, sans objectif, la derniere charge connue
+  sets: (PlannedSet & { gymKg: number | null; lastKg: number | null })[]
 }
 
 interface Timer {
@@ -39,6 +45,17 @@ function readTimer(sessionId: string): Timer | null {
     return t && Date.now() - t.startedAt < MAX_SESSION ? t : null
   } catch {
     return null
+  }
+}
+
+// Remplacements du jour. Une fois une serie validee ils sont aussi en base ;
+// d'ici la ils survivent a un rechargement de la page.
+const swapKey = (sessionId: string, date: string) => `musclorg:remplace:${sessionId}:${date}`
+function readSwaps(key: string): Record<string, string> {
+  try {
+    return (JSON.parse(localStorage.getItem(key) ?? 'null') as Record<string, string> | null) ?? {}
+  } catch {
+    return {}
   }
 }
 
@@ -78,21 +95,46 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
     else localStorage.removeItem(timerKey(sessionId))
   }
 
+  const [swaps, setSwaps] = useState(() => readSwaps(swapKey(sessionId, date)))
+  const swapFor = (blockId: string, exerciseId: string) => {
+    const next = { ...swaps, [blockId]: exerciseId }
+    setSwaps(next)
+    localStorage.setItem(swapKey(sessionId, date), JSON.stringify(next))
+  }
+  const [swapping, setSwapping] = useState(false)
+
   const slot = sheet?.slots.find((s) => s.sessions[week]?.id === sessionId)
+  const logId = log?.id
   const steps = useMemo<Step[]>(
     () =>
-      (slot?.rows ?? []).flatMap((row) => {
+      (slot?.rows ?? []).flatMap((row): Step[] => {
         const block = row.cells[week]
         if (!block || !evaluator) return []
-        const exercise = lookup.exercises.get(block.exercise_id)
-        const variant = lookup.variantOf(block.exercise_id, gymId)
+        const latest = ((logId && lookup.setsByLog.get(logId)) || [])
+          .filter((s) => s.completed && s.session_block_id === block.id)
+          .reduce<SetLog | null>((a, s) => (!a || s.set_index > a.set_index ? s : a), null)
+        const exerciseId = swaps[block.id] ?? latest?.exercise_id ?? block.exercise_id
+        const exercise = lookup.exercises.get(exerciseId)
+        const variant = lookup.variantOf(exerciseId, gymId)
         const name = exercise?.name ?? 'Exercice'
+        const base = { block, exercise, variant, name: variant?.name || name, original: variant?.name ? name : null }
+        const planned = evaluator.plannedSets(row.key, week)
+        if (exerciseId === block.exercise_id) {
+          return [{ ...base, replaces: null, sets: planned.map((s) => ({ ...s, gymKg: toGym(s.kg, variant), lastKg: null })) }]
+        }
+        // La charge prevue valait pour l'autre exercice : on garde les reps.
+        const before = recentOutings({ ...block, exercise_id: exerciseId }, date, lookup)[0]
+        const from = lookup.variantOf(exerciseId, before?.gymId)
+        const known = (i: number) => {
+          const s = before?.sets.find((x) => x.set_index === i) ?? before?.sets[before.sets.length - 1]
+          return s ? toGym(logRefWeight(s, from), variant) : null
+        }
         return [{
-          block, variant, name: variant?.name || name, original: variant?.name ? name : null,
-          sets: evaluator.plannedSets(row.key, week).map((s) => ({ ...s, gymKg: toGym(s.kg, variant) })),
+          ...base, replaces: lookup.exercises.get(block.exercise_id)?.name ?? 'Exercice',
+          sets: planned.map((s, i) => ({ ...s, kg: null, gymKg: null, lastKg: known(i) })),
         }]
       }),
-    [slot, week, evaluator, lookup, gymId]
+    [slot, week, evaluator, lookup, gymId, logId, swaps, date]
   )
   const logged = useMemo(() => {
     const map = new Map<string, SetLog>()
@@ -109,6 +151,10 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
   })
   const [finished, setFinished] = useState(false)
   useWakeLock(live && !finished)
+  useEffect(() => {
+    document.addEventListener('click', unlockSound)
+    return () => document.removeEventListener('click', unlockSound)
+  }, [])
 
   if (!sheet || !slot) return null
   if (!steps.length) {
@@ -132,15 +178,18 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
     if (log) updateLog(log.id, { gym_id: id })
   }
 
-  const validate = (i: number, reps: number | null, kg: number | null) => {
+  const validate = (i: number, reps: number | null, kg: number | null, rpe: number | null = null) => {
     const current = ensureLog(sessionId, date, gymId)
     const plan = step.sets[i] as Step['sets'][number] | undefined
     const wasDone = setOf(step, i)?.completed
     saveSet(current, step.block.id, i, {
-      completed: true, actual_reps: reps, actual_weight: kg,
+      completed: true, actual_reps: reps, actual_weight: kg, actual_rpe: rpe,
       // L'objectif est fige a la premiere validation : corriger une serie plus
       // tard ne doit pas la comparer a une formule modifiee depuis.
-      ...(wasDone ? {} : { planned_reps: plan?.reps ?? null, planned_weight: plan?.gymKg ?? null, planned_ref_weight: plan?.kg ?? null }),
+      ...(wasDone ? {} : {
+        planned_reps: plan?.reps ?? null, planned_weight: plan?.gymKg ?? null, planned_ref_weight: plan?.kg ?? null,
+        exercise_id: step.replaces && step.exercise ? step.exercise.id : null,
+      }),
     })
     if (!live || wasDone) return
     const isLast = doneIn(step) + 1 >= total(step)
@@ -163,7 +212,7 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
   }
 
   if (finished) {
-    return <Summary steps={steps} setOf={setOf} logId={log?.id ?? null} lookup={lookup} title={slot.name} programUrl={`/programs/${programId}?cycle=${phase.id}`} />
+    return <Summary steps={steps} setOf={setOf} logId={log?.id ?? null} gymId={gymId} lookup={lookup} title={slot.name} programUrl={`/programs/${programId}?cycle=${phase.id}`} />
   }
 
   return (
@@ -205,7 +254,11 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
       </header>
 
       <main className="flex flex-1 flex-col gap-5 px-4 pt-5 pb-44">
-        <ExerciseHead step={step} gym={gym} />
+        <ExerciseHead
+          step={step} gym={gym} onSwap={() => setSwapping(true)}
+          onRestore={() => swapFor(step.block.id, step.block.exercise_id)}
+        />
+        {!step.block.no_sets_mode && doneIn(step) === 0 && <Warmup key={`${step.block.id}:${step.exercise?.id}`} step={step} />}
         <Recent step={step} gym={gym} gyms={gyms} date={date} lookup={lookup} current={current < 0 ? null : current} />
         {step.block.no_sets_mode ? (
           <div className="flex flex-col items-start gap-4">
@@ -216,8 +269,8 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
           </div>
         ) : (
           <SetList
-            key={`${step.block.id}:${gymId}:${date}`}
-            step={step} setOf={(i) => setOf(step, i)} onValidate={validate}
+            key={`${step.block.id}:${step.exercise?.id}:${gymId}:${date}`}
+            step={step} lookup={lookup} setOf={(i) => setOf(step, i)} onValidate={validate}
             onNote={(i, comment) => {
               const current = ensureLog(sessionId, date, gymId)
               saveSet(current, step.block.id, i, { comment })
@@ -225,6 +278,13 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
           />
         )}
       </main>
+
+      {swapping && (
+        <ExercisePicker
+          title={`Remplacer ${step.replaces ?? step.name} aujourd'hui`} near={lookup.exercises.get(step.block.exercise_id)?.primary_muscle_group}
+          exclude={step.exercise?.id} onClose={() => setSwapping(false)} onPick={(e) => swapFor(step.block.id, e.id)}
+        />
+      )}
 
       <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto max-w-2xl px-4 py-3">
@@ -244,14 +304,22 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
 const allButOneDone = (steps: Step[], done: (s: Step) => number, total: (s: Step) => number) =>
   steps.reduce((n, s) => n + total(s) - done(s), 0) <= 1
 
-function ExerciseHead({ step, gym }: { step: Step; gym: Gym | null }) {
+function ExerciseHead({ step, gym, onSwap, onRestore }: { step: Step; gym: Gym | null; onSwap: () => void; onRestore: () => void }) {
   const planKg = step.sets.reduce<number | null>((m, s) => (s.kg != null && (m == null || s.kg > m) ? s.kg : m), null)
   const hereKg = toGym(planKg, step.variant)
 
   return (
     <div className="flex flex-col gap-1.5">
-      <h2 className="wide text-2xl leading-tight font-extrabold md:text-3xl">{step.name}</h2>
-      {step.original && <p className="text-dim">À la place de {step.original}</p>}
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="wide min-w-0 text-2xl leading-tight font-extrabold md:text-3xl">{step.name}</h2>
+        <Button size="sm" onClick={onSwap}><SwapIcon size={16} /> Remplacer</Button>
+      </div>
+      {step.replaces ? (
+        <p className="text-[15px] text-dim">
+          Remplace {step.replaces} aujourd'hui, ton programme ne change pas.{' '}
+          <button type="button" className="py-1 text-link underline" onClick={onRestore}>Annuler</button>
+        </p>
+      ) : step.original && <p className="text-dim">À la place de {step.original}</p>}
       {step.variant && planKg != null && hereKg !== planKg && (
         <p className="flex items-center gap-2 text-[15px]">
           {gym && <Plate color={gym.color} />} {fmt(planKg)} kg au programme = {fmt(hereKg)} kg ici
@@ -261,12 +329,56 @@ function ExerciseHead({ step, gym }: { step: Step; gym: Gym | null }) {
   )
 }
 
+// Montee en charge avant la premiere serie. Rien n'est enregistre : ces series
+// ne comptent ni dans le volume ni dans les progressions.
+function Warmup({ step }: { step: Step }) {
+  const [done, setDone] = useState<number[]>([])
+  const { exercise } = step
+  // Au poids du corps, un pourcentage du lest ne prepare a rien.
+  if (!exercise || exercise.uses_bodyweight) return null
+  const top = Math.max(0, ...step.sets.map((s) => s.gymKg ?? s.lastKg ?? 0))
+  const sets = warmupSets(exercise.warmup_config, top, step.variant?.increment ?? DEFAULT_STEP)
+  if (!sets.length) return null
+  if (!exercise.warmup_enabled) {
+    return (
+      <Button size="sm" variant="ghost" className="-my-2 -ml-3 self-start" onClick={() => updateExercise(exercise.id, { warmup_enabled: true })}>
+        <PlusIcon size={16} /> Séries d'échauffement
+      </Button>
+    )
+  }
+  return (
+    <section aria-label="Échauffement" className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-normal text-dim">Échauffement</h3>
+        <button type="button" className="py-1 text-sm text-dim underline hover:text-ink" onClick={() => updateExercise(exercise.id, { warmup_enabled: false })}>Ne plus proposer</button>
+      </div>
+      <ul className="flex flex-wrap gap-2">
+        {sets.map((s, i) => {
+          const on = done.includes(i)
+          return (
+            <li key={i}>
+              <button
+                type="button" aria-pressed={on} onClick={() => setDone(on ? done.filter((x) => x !== i) : [...done, i])}
+                className={`flex h-11 items-center gap-2 rounded-md px-3 text-[15px] ${on ? 'bg-panel text-dim' : 'bg-raised'}`}
+              >
+                {on && <span className="text-good"><CheckIcon size={16} /></span>}
+                {s.reps} × {fmt(s.kg)} kg
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 // Les deux dernieres semaines, serie par serie : la colonne de la serie en
 // cours est mise en avant pour comparer d'un coup d'oeil.
 function Recent({ step, gym, gyms, date, lookup, current }: {
   step: Step; gym: Gym | null; gyms: Gym[]; date: string; lookup: Lookup; current: number | null
 }) {
-  const outings = useMemo(() => recentOutings(step.block, date, lookup), [step.block, date, lookup])
+  const exerciseId = step.exercise?.id ?? step.block.exercise_id
+  const outings = useMemo(() => recentOutings({ ...step.block, exercise_id: exerciseId }, date, lookup), [step.block, exerciseId, date, lookup])
   if (!outings.length) return null
   if (step.block.no_sets_mode) {
     return <p className="text-[15px] text-dim">Déjà fait : {outings.map((o) => fmtDate(o.date, { day: 'numeric', month: 'short' })).join(', ')}</p>
@@ -274,7 +386,7 @@ function Recent({ step, gym, gyms, date, lookup, current }: {
 
   const rows = outings.map((o) => {
     const elsewhere = o.gymId !== (gym?.id ?? null)
-    const from = lookup.variantOf(step.block.exercise_id, o.gymId)
+    const from = lookup.variantOf(exerciseId, o.gymId)
     const sets = new Map(o.sets.map((s) => [s.set_index, {
       reps: s.actual_reps,
       kg: elsewhere ? toGym(logRefWeight(s, from), step.variant) : s.actual_weight,
@@ -331,10 +443,11 @@ function Recent({ step, gym, gyms, date, lookup, current }: {
   )
 }
 
-function SetList({ step, setOf, onValidate, onNote }: {
+function SetList({ step, lookup, setOf, onValidate, onNote }: {
   step: Step
+  lookup: Lookup
   setOf: (i: number) => SetLog | undefined
-  onValidate: (i: number, reps: number | null, kg: number | null) => void
+  onValidate: (i: number, reps: number | null, kg: number | null, rpe: number | null) => void
   onNote: (i: number, comment: string | null) => void
 }) {
   const [extra, setExtra] = useState(0)
@@ -352,21 +465,23 @@ function SetList({ step, setOf, onValidate, onNote }: {
         {Array.from({ length: count }, (_, i) => {
           const plan = step.sets[i] as Step['sets'][number] | undefined
           const saved = setOf(i)
-          const before = i > 0 ? setOf(i - 1) : undefined
+          const isOther = (s: SetLog | undefined) => !!s?.completed && lookup.exerciseOfSet(s) !== step.exercise?.id
+          const before = i > 0 && !isOther(setOf(i - 1)) ? setOf(i - 1) : undefined
           if (i === active) {
             // Charge changee a la serie d'avant : on la garde, sauf si
             // l'objectif de cette serie est lui-meme different.
-            const keep = before?.completed && (!plan || plan.gymKg === step.sets[i - 1]?.gymKg) ? before.actual_weight : null
+            const keep = before?.completed && (!plan || (plan.gymKg === step.sets[i - 1]?.gymKg && plan.lastKg === step.sets[i - 1]?.lastKg)) ? before.actual_weight : null
             return (
               <li key={i}>
                 <SetEditor
                   key={`${i}:${saved?.completed}`}
                   number={i + 1} plan={plan} step={step.variant?.increment ?? DEFAULT_STEP}
                   reps={saved?.actual_reps ?? plan?.reps ?? before?.actual_reps ?? null}
-                  kg={saved?.completed ? saved.actual_weight : (keep ?? plan?.gymKg ?? before?.actual_weight ?? null)}
+                  kg={saved?.completed ? saved.actual_weight : (keep ?? plan?.gymKg ?? plan?.lastKg ?? before?.actual_weight ?? null)}
+                  rpe={saved?.actual_rpe ?? null}
                   isEdit={!!saved?.completed}
-                  onValidate={(reps, kg) => {
-                    onValidate(i, reps, kg)
+                  onValidate={(reps, kg, rpe) => {
+                    onValidate(i, reps, kg, rpe)
                     setEditing(null)
                     if (i >= step.sets.length) setExtra(0)
                   }}
@@ -374,22 +489,23 @@ function SetList({ step, setOf, onValidate, onNote }: {
               </li>
             )
           }
-          const planText = plan ? summarize([{ reps: plan.reps, kg: plan.gymKg }]).replace('1 × ', '') : ''
           const missed =
             saved?.completed &&
             ((saved.actual_reps ?? 0) < (saved.planned_reps ?? 0) || (saved.actual_weight ?? 0) < (saved.planned_weight ?? 0))
           return (
             <li key={i} className="flex min-h-13 items-center gap-3 rounded-md bg-panel pr-1 pl-4">
-              <button type="button" className="flex flex-1 items-center gap-3 self-stretch text-left" onClick={() => setEditing(i)}>
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left" onClick={() => setEditing(i)}>
                 <span className="w-5 text-dim">{i + 1}</span>
                 {saved?.completed ? (
                   <>
                     <span className={missed ? 'text-warn' : 'text-good'}><CheckIcon size={18} /></span>
-                    <span className="font-semibold">{saved.actual_reps ?? '?'} reps{saved.actual_weight != null && ` à ${fmt(saved.actual_weight)} kg`}</span>
-                    {missed && <span className="text-sm text-dim">prévu {saved.planned_reps} à {fmt(saved.planned_weight)}</span>}
+                    <span className="font-semibold whitespace-nowrap">{saved.actual_reps ?? '?'} reps{saved.actual_weight != null && ` à ${fmt(saved.actual_weight)} kg`}</span>
+                    {saved.actual_rpe != null && <span className="text-sm whitespace-nowrap text-dim">RPE {fmt(saved.actual_rpe)}</span>}
+                    {isOther(saved) && <span className="min-w-0 truncate text-sm text-dim">{lookup.exercises.get(lookup.exerciseOfSet(saved))?.name}</span>}
+                    {missed && <span className="text-sm text-dim">prévu {saved.planned_reps}{saved.planned_weight != null && ` à ${fmt(saved.planned_weight)}`}</span>}
                   </>
                 ) : (
-                  <span className="text-dim">{planText.replace(' à ', ' reps à ')}</span>
+                  <span className="text-dim">{plan && `${plan.reps ?? '?'} reps${plan.gymKg != null ? ` à ${fmt(plan.gymKg)} kg` : ''}`}</span>
                 )}
               </button>
               {saved?.completed && (
@@ -414,17 +530,21 @@ function SetList({ step, setOf, onValidate, onNote }: {
   )
 }
 
-function SetEditor({ number, plan, step, reps, kg, isEdit, onValidate }: {
+const RPES = [6, 7, 7.5, 8, 8.5, 9, 9.5, 10]
+
+function SetEditor({ number, plan, step, reps, kg, rpe, isEdit, onValidate }: {
   number: number
   plan: (PlannedSet & { gymKg: number | null }) | undefined
   step: number
   reps: number | null
   kg: number | null
+  rpe: number | null
   isEdit: boolean
-  onValidate: (reps: number | null, kg: number | null) => void
+  onValidate: (reps: number | null, kg: number | null, rpe: number | null) => void
 }) {
   const [repsText, setReps] = useState(reps == null ? '' : String(reps))
   const [kgText, setKg] = useState(fmt(kg))
+  const [effort, setEffort] = useState(rpe)
   const r = parseNum(repsText)
   const k = parseNum(kgText)
   const valid = r != null && Number.isInteger(r) && r >= 0 && (kgText.trim() === '' || k != null)
@@ -434,7 +554,7 @@ function SetEditor({ number, plan, step, reps, kg, isEdit, onValidate }: {
       className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4"
       onSubmit={(e) => {
         e.preventDefault()
-        if (valid) onValidate(r, k)
+        if (valid) onValidate(r, k, effort)
       }}
     >
       <div className="flex items-baseline justify-between">
@@ -448,6 +568,19 @@ function SetEditor({ number, plan, step, reps, kg, isEdit, onValidate }: {
         <Stepper label="Reps" value={repsText} onChange={setReps} step={1} />
         <Stepper label="Kg" value={kgText} onChange={setKg} step={step} />
       </div>
+      <fieldset>
+        <legend className="mb-1.5 text-sm text-dim">RPE ressenti (8 = encore 2 reps en réserve)</legend>
+        <div className="grid grid-cols-8 gap-1">
+          {RPES.map((n) => (
+            <button
+              key={n} type="button" aria-pressed={effort === n} onClick={() => setEffort(effort === n ? null : n)}
+              className={`h-11 rounded-sm text-[15px] ${effort === n ? 'bg-ink font-bold text-bg' : 'bg-raised hover:bg-line'}`}
+            >
+              {fmt(n)}
+            </button>
+          ))}
+        </div>
+      </fieldset>
       <Button type="submit" variant="primary" size="lg" disabled={!valid}>{isEdit ? 'Corriger la série' : 'Valider la série'}</Button>
     </form>
   )
@@ -531,14 +664,40 @@ function Rest({ rest, onChange }: { rest: NonNullable<Timer['rest']>; onChange: 
   const elapsed = Math.max(0, Math.floor(((rest.pausedAt ?? now) - rest.from) / 1000))
   const left = rest.seconds - elapsed
   const over = left < 0
+  const [sound, setSound] = useState(soundOn)
+  const planned = useRef(false)
+  const { from, seconds, pausedAt } = rest
+  // Le signal est programme a l'avance, et refait si le repos change.
   useEffect(() => {
-    if (over) navigator.vibrate?.([200, 100, 200])
+    const delay = (from + seconds * 1000 - Date.now()) / 1000
+    if (!sound || pausedAt || delay <= 0) return
+    const cancel = scheduleChime(delay)
+    planned.current = cancel != null
+    return () => {
+      planned.current = false
+      cancel?.()
+    }
+  }, [from, seconds, pausedAt, sound])
+  useEffect(() => {
+    if (!over) return
+    navigator.vibrate?.([200, 100, 200])
+    // Page rechargee pendant le repos : rien n'etait programme, on tente maintenant.
+    if (soundOn() && !planned.current) scheduleChime(0)
   }, [over])
 
   return (
     <div className="flex items-center gap-2">
       <div className="flex-1">
-        <p className="text-[13px] text-dim">{rest.pausedAt ? 'Repos en pause' : over ? 'Repos dépassé' : 'Repos'}</p>
+        <button
+          type="button" aria-pressed={sound} aria-label={sound ? 'Couper le son de fin de repos' : 'Activer le son de fin de repos'}
+          className="-mt-2 flex items-center gap-1.5 pt-2 pb-0.5 text-[13px] text-dim hover:text-ink"
+          onClick={() => {
+            setSound(!sound)
+            rememberSound(!sound)
+          }}
+        >
+          {rest.pausedAt ? 'En pause' : over ? 'Dépassé' : 'Repos'} {sound ? <SoundIcon size={15} /> : <MuteIcon size={15} />}
+        </button>
         <p className={`wide text-3xl leading-none font-extrabold ${over ? 'text-warn' : ''}`} role="timer">{fmtClock(left)}</p>
       </div>
       <Button onClick={() => onChange({ ...rest, seconds: rest.seconds + 30 })}>+30 s</Button>
@@ -582,10 +741,19 @@ const RATINGS = [
   { key: 'relevance_rating', label: 'Choix des exos', low: 'pas adaptés', high: 'parfaits' },
 ] as const
 
-function Summary({ steps, setOf, logId, lookup, title, programUrl }: {
+function recordOf(exercise: Exercise | undefined, sets: SetLog[], variant: ExerciseVariant | null) {
+  const top = sets.reduce<{ kg: number; reps: number } | null>((best, s) => {
+    const kg = logRefWeight(s, variant)
+    return kg != null && (s.actual_reps ?? 0) > 0 && (!best || kg > best.kg) ? { kg, reps: s.actual_reps! } : best
+  }, null)
+  return top && exercise && top.kg > (exercise.pr_weight ?? Infinity) ? { exercise, ...top } : null
+}
+
+function Summary({ steps, setOf, logId, gymId, lookup, title, programUrl }: {
   steps: Step[]
   setOf: (s: Step, i: number) => SetLog | undefined
   logId: string | null
+  gymId: string | null
   lookup: Lookup
   title: string
   programUrl: string
@@ -595,15 +763,15 @@ function Summary({ steps, setOf, logId, lookup, title, programUrl }: {
     const done = Array.from({ length: 40 }, (_, i) => setOf(step, i)).filter((s) => s?.completed) as SetLog[]
     const planned = step.block.no_sets_mode ? 1 : step.sets.length
     const met = done.length >= planned && done.every((s) => (s.actual_reps ?? 0) >= (s.planned_reps ?? 0) && (s.actual_weight ?? 0) >= (s.planned_weight ?? 0))
-    const top = done.reduce<{ kg: number; reps: number } | null>((best, s) => {
-      const kg = logRefWeight(s, step.variant)
-      return kg != null && (s.actual_reps ?? 0) > 0 && (!best || kg > best.kg) ? { kg, reps: s.actual_reps! } : best
-    }, null)
-    const exercise = lookup.exercises.get(step.block.exercise_id)
-    const record = top && exercise && top.kg > (exercise.pr_weight ?? Infinity) ? { exercise, ...top } : null
-    return { step, done, met, record }
+    // Remplace en cours d'exercice : chaque exercice garde ses series.
+    const parts = [...groupBy(done, lookup.exerciseOfSet)].map(([id, sets]) => {
+      const exercise = lookup.exercises.get(id)
+      const variant = lookup.variantOf(id, gymId)
+      return { exercise, name: variant?.name || exercise?.name || 'Exercice', sets, record: recordOf(exercise, sets, variant) }
+    })
+    return { step, done, met, parts }
   })
-  const records = lines.flatMap((l) => (l.record ? [l.record] : []))
+  const records = lines.flatMap((l) => l.parts.flatMap((p) => (p.record ? [p.record] : [])))
   const metCount = lines.filter((l) => l.met).length
 
   return (
@@ -612,13 +780,11 @@ function Summary({ steps, setOf, logId, lookup, title, programUrl }: {
         {title}{log?.duration_seconds != null && `, ${fmtDuration(log.duration_seconds)}`}. {metCount} exercice{metCount > 1 ? 's' : ''} sur {lines.length} à l'objectif.
       </p>
       <ul className="flex flex-col divide-y divide-line rounded-lg bg-panel px-4">
-        {lines.map(({ step, done, met }) => (
+        {lines.map(({ step, done, met, parts }) => (
           <li key={step.block.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
-            <span>{step.name}</span>
+            <span>{parts.length ? parts.map((p) => p.name).join(' puis ') : step.name}</span>
             <span className={met ? 'text-good' : 'text-warn'}>
-              {step.block.no_sets_mode
-                ? done.length ? 'Fait' : 'Pas fait'
-                : done.length ? summarize(done.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight }))) : 'Pas fait'}
+              {!done.length ? 'Pas fait' : step.block.no_sets_mode ? 'Fait' : parts.map((p) => summarize(p.sets.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight })))).join(' puis ')}
               {!met && !step.block.no_sets_mode && <span className="ml-2 text-sm text-dim">prévu {summarize(step.sets.map((s) => ({ reps: s.reps, kg: s.gymKg })))}</span>}
             </span>
           </li>

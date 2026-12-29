@@ -11,13 +11,13 @@ import { useSheet } from './useSheet'
 
 const TYPES = PERIODIZATION_TYPES.map((value) => ({ value, label: PERIODIZATION_LABELS[value] }))
 
-export function CycleForm({ program, onClose, onCreated }: { program: ProgramWithTree; onClose: () => void; onCreated: (id: string) => void }) {
+export function CycleForm({ program, source: from, onClose, onCreated }: { program: ProgramWithTree; source?: string; onClose: () => void; onCreated: (id: string) => void }) {
   const programs = usePrograms()
   const sources = programs.flatMap((p) =>
     p.phases.map((phase) => ({ phase, label: p.id === program.id ? phase.name : `${phase.name} (${p.name})` }))
   )
   const lastOwn = program.phases[program.phases.length - 1]
-  const [sourceId, setSourceId] = useState(lastOwn?.id ?? '')
+  const [sourceId, setSourceId] = useState(from ?? lastOwn?.id ?? '')
   const source = sources.find((s) => s.phase.id === sourceId)?.phase
   const { sheet, evaluator } = useSheet(source)
   const [name, setName] = useState(`Bloc ${program.phases.length + 1}`)
@@ -133,6 +133,7 @@ export function CycleMenu({ program, phase, onClose, onOpen }: { program: Progra
       <div className="flex flex-col gap-4">
         <Input label="Nom" value={name} onChange={(e) => setName(e.target.value)} />
         <Select label="Périodisation" value={type} options={TYPES} onChange={(e) => setType(e.target.value as PeriodizationType)} />
+        <Button onClick={() => navigate(`/programs/${program.id}/bilan/${phase.id}`)}>Voir le bilan du cycle</Button>
         <div className="flex items-end gap-2">
           <div className="flex-1">
             <Select label="Copier ce cycle dans" value={target} onChange={(e) => setTarget(e.target.value)} options={programs.map((p) => ({ value: p.id, label: p.name }))} />

@@ -3,7 +3,7 @@
 
 export class FormulaError extends Error {}
 
-export type Metric = 'sets' | 'reps' | 'kg' | 'reel' | 'rreps' | 'ok'
+export type Metric = 'sets' | 'reps' | 'kg' | 'reel' | 'rreps' | 'ok' | 'rpe'
 
 export interface Ref {
   // Semaine absolue (S3), n-ieme semaine normale en arriere (prec, prec2),
@@ -36,6 +36,7 @@ const METRICS: Record<string, Metric> = {
   reel: 'reel',
   rreps: 'rreps',
   reussi: 'ok',
+  rpe: 'rpe',
 }
 
 const FUNCTIONS: Record<string, string> = {
@@ -66,7 +67,7 @@ function columnOf(name: string | undefined): Column {
   if (!name) return { metric: null, set: null }
   const [, base, digits] = /^([a-z]+)(\d*)$/i.exec(name)!
   const metric = METRICS[base.toLowerCase()]
-  if (!metric) throw new FormulaError(`« .${name} » n'existe pas. Utilise .kg, .reps, .series, .réel, .rreps ou .réussi.`)
+  if (!metric) throw new FormulaError(`« .${name} » n'existe pas. Utilise .kg, .reps, .series, .réel, .rreps, .rpe ou .réussi.`)
   if (!digits) return { metric, set: null }
   if (metric === 'sets' || metric === 'ok' || Number(digits) < 1) {
     throw new FormulaError(`« .${name} » n'existe pas. Un numéro de série va avec .kg, .reps, .réel ou .rreps.`)
@@ -120,9 +121,9 @@ function word(m: RegExpExecArray): Token {
     if (FUNCTIONS[name]) return { t: 'fn', v: FUNCTIONS[name] }
     if (METRICS[base.toLowerCase().replace(/\d+$/, '')]) {
       const own = columnOf(base)
-      // reel, rreps et reussi seuls : ce qui a ete fait la fois precedente.
+      // reel, rreps, rpe et reussi seuls : ce qui a ete fait la fois precedente.
       // kg, reps, series seuls : une autre colonne de la meme cellule.
-      const done = own.metric === 'reel' || own.metric === 'rreps' || own.metric === 'ok'
+      const done = own.metric === 'reel' || own.metric === 'rreps' || own.metric === 'ok' || own.metric === 'rpe'
       return { t: 'ref', v: { week: done ? { type: 'prev', n: 1 } : { type: 'same' }, row, ...own } }
     }
   }

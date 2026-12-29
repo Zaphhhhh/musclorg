@@ -8,6 +8,7 @@ import HomePage from './pages/Home'
 import ProfilePage from './pages/Profile'
 import ProgramPage from './pages/Program'
 import ProgramsPage from './pages/Programs'
+import ReportPage from './pages/Report'
 import TrainPage from './pages/Train'
 import { useSession } from './store/auth'
 import { useStore } from './store/hooks'
@@ -31,6 +32,7 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/programs" element={<ProgramsPage />} />
             <Route path="/programs/:id" element={<ProgramPage />} />
+            <Route path="/programs/:id/bilan/:phaseId" element={<ReportPage />} />
             <Route path="/history" element={<ProgressPage />} />
             <Route path="/exercises" element={<ExercisesPage />} />
             <Route path="/profile" element={<ProfilePage />} />
@@ -51,14 +53,15 @@ function OldWorkoutLink() {
 const Splash = () => <div className="grid min-h-dvh place-items-center text-dim">Chargement…</div>
 
 function Ready({ children }: { children: ReactNode }) {
-  const { status, error, pending, offline } = useStore()
+  const { status, error, pending, offline, missing } = useStore()
   if (status === 'loading') return <Splash />
   if (status === 'needs-migration') {
     return (
       <Blocking title="La base n'est pas encore à jour">
         <p>
           Cette version a besoin de nouvelles colonnes. Ouvre l'éditeur SQL de Supabase, colle le contenu de{' '}
-          <code className="text-ink">supabase/migration_v2.sql</code> et exécute-le. Tes données actuelles sont conservées.
+          {missing !== 'body_weights' && <><code className="text-ink">supabase/migration_v2.sql</code>, exécute-le, puis fais pareil avec{' '}</>}
+          <code className="text-ink">supabase/migration_v3.sql</code>{missing === 'body_weights' && ' et exécute-le'}. Tes données actuelles sont conservées.
         </p>
       </Blocking>
     )

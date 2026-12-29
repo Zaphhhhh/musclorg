@@ -149,6 +149,7 @@ const EXAMPLES: [string, string][] = [
   ['=réel+2,5', '2,5 de plus que ce que tu as vraiment fait'],
   ['=SI(réussi; réel+2,5; réel)', 'Augmente seulement si toutes les séries sont réussies'],
   ['=SI(rreps>=12; réel+2,5; réel)', 'Augmente quand chaque série atteint 12 reps'],
+  ['=SI(ET(réussi; rpe<=8); réel+2,5; réel)', 'Augmente si tout est réussi à RPE 8 ou moins'],
   ['=prec2+5', '5 de plus que deux semaines avant, décharges sautées'],
   ['=S-1', 'La colonne juste avant, décharge comprise'],
   ['=L3*90%', '90 % de la ligne 3, même semaine (back-off, autre séance)'],

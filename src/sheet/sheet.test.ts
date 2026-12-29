@@ -6,6 +6,8 @@ import { compile, dropWeek, toDisplay } from './formula'
 import { buildSheet } from './model'
 import { doublePatches, patchedPhase, ruleFormula, rulePatches, type Rule } from './progression'
 import { logRefWeight, toGym, toRef } from '../lib/gyms'
+import { reliefPatches, type Relief } from './relief'
+import type { Exercise } from '../types/exercise'
 
 type Input = { kg?: string; reps?: string; sets?: string }
 
@@ -231,7 +233,7 @@ describe('relations libres entre seances', () => {
 describe('reglage de progression', () => {
   const rule: Rule = {
     line: null, when: 'prec', read: 'plan', sign: 1, amount: 2.5, unit: 'abs',
-    condition: 'always', minReps: 8, otherwise: 'keep', downPct: 10, every: 1,
+    condition: 'always', minReps: 8, maxRpe: 8, otherwise: 'keep', downPct: 10, every: 1,
   }
   it('ecrit des formules lisibles', () => {
     expect(ruleFormula(rule, 'kg')).toBe('=prec+2,5')
@@ -261,5 +263,66 @@ describe('reglage de progression', () => {
     const sheet = buildSheet(patchedPhase(s.sheet.phase, s.sheet.rows[0], patches))
     const ev = createEvaluator(sheet, (id) => (id === 'b0-0' ? sets([80, 80, 80], [8, 8, 6]) : null), () => null)
     expect([ev.cell('row-0', 1, 'reps').value, ev.cell('row-0', 1, 'kg').value]).toEqual([8, 80])
+  })
+})
+
+describe('RPE ressenti', () => {
+  const grid = [[{ kg: '80' }, { kg: '=SI(ET(réussi; rpe<=8); réel+2,5; réel)' }]]
+  const after = (rpe: number | null, reps = 8) =>
+    setup(grid, { actual: { 'b0-0': { ...sets([80, 80, 80], [8, 8, reps]), rpe } } }).kg(0, 2).value
+  it('augmente seulement si reussi et assez facile', () => {
+    expect(after(8)).toBe(82.5)
+    expect(after(9)).toBe(80)
+    expect(after(7, 6)).toBe(80)
+  })
+  it('sans RPE note la charge ne monte pas, sauf tant que la seance reste a faire', () => {
+    expect(after(null)).toBe(80)
+    expect(setup(grid).kg(0, 2).value).toBe(82.5)
+  })
+  it('la fenetre Progression ecrit cette formule', () => {
+    const { sheet } = setup([[{ kg: '80' }, {}]])
+    const rule: Rule = {
+      line: null, when: 'prec', read: 'real', sign: 1, amount: 2.5, unit: 'abs', condition: 'rpe', minReps: 1, maxRpe: 8,
+      otherwise: 'keep', downPct: 5, every: 1,
+    }
+    expect(ruleFormula(rule, 'kg')).toBe('=SI(ET(réussi; rpe<=8); réel+2,5; réel)')
+    expect(() => rulePatches(sheet, sheet.rows[0], 'kg', [1], rule)).not.toThrow()
+  })
+})
+
+describe('exercice remplace ce jour-la', () => {
+  it('ne fait ni monter ni bouger la charge du programme', () => {
+    const { kg } = setup([[{ kg: '80' }, { kg: '=SI(réussi; réel+2,5; réel)' }]], { actual: { 'b0-0': { kg: null, reps: null, rpe: null, sets: 0, bySet: [] } } })
+    expect(kg(0, 2).value).toBe(80)
+  })
+})
+
+describe('sortir d\'une stagnation', () => {
+  const run = (cells: Input[], kind: Relief, exercise: Partial<Exercise> = {}, actual = sets([100, 100, 100], [8, 8, 8]), deload: number[] = []) => {
+    const done: Record<string, Actual> = { 'b0-0': actual }
+    const { sheet, ev } = setup([cells], { actual: done, deload })
+    const row = sheet.rows[0]
+    const patches = reliefPatches(sheet, ev, row, kind, (id) => done[id] ?? null, { id: 'e0', uses_bodyweight: false, ...exercise } as Exercise, 80)
+    if (!patches) return null
+    const next = createEvaluator(buildSheet(patchedPhase(sheet.phase, row, patches)), (id) => done[id] ?? null, () => null)
+    return cells.map((_, w) => next.cell('row-0', w, 'kg').value)
+  }
+  it('decharge : 80 % puis reprise a la derniere charge', () => {
+    expect(run([{ kg: '100' }, { kg: '+2,5' }, { kg: '+2,5' }, { kg: '+2,5' }], 'deload')).toEqual([100, 80, 100, 102.5])
+  })
+  it('baisse : les formules suivent, les charges en dur descendent aussi', () => {
+    expect(run([{ kg: '100' }, { kg: '+2,5' }, { kg: '+2,5' }], 'lower')).toEqual([100, 90, 92.5])
+    expect(run([{ kg: '100' }, { kg: '100' }, { kg: '105' }], 'lower')).toEqual([100, 90, 95])
+  })
+  it('baisse : une decharge en dur descend aussi', () => {
+    expect(run([{ kg: '100' }, { kg: '100' }, { kg: '80' }], 'lower', {}, undefined, [3])).toEqual([100, 90, 72.5])
+  })
+  it('au poids du corps, le pourcentage porte sur le total', () => {
+    const body = { uses_bodyweight: true }
+    expect(run([{ kg: '20' }, { kg: '20' }], 'lower', body, sets([20, 20, 20], [5, 5, 5]))).toEqual([20, 10])
+    expect(run([{ kg: '5' }, { kg: '5' }], 'lower', body, sets([5, 5, 5], [5, 5, 5]))).toBeNull()
+  })
+  it('rien a faire quand le cycle est fini', () => {
+    expect(run([{ kg: '100' }], 'lower')).toBeNull()
   })
 })

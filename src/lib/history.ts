@@ -14,6 +14,8 @@ export interface Outing {
   // Charges reelles, et les memes ramenees a l'unite du programme
   raw: Record<Measure, number | null>
   ref: Record<Measure, number | null>
+  // Meilleure serie en un seul nombre, pour comparer deux seances entre elles
+  score: number | null
 }
 
 function measure(sets: { kg: number | null; reps: number | null }[]): Record<Measure, number | null> {
@@ -26,19 +28,30 @@ function measure(sets: { kg: number | null; reps: number | null }[]): Record<Mea
   }
 }
 
+// Charge et reps ramenees a un nombre comparable, meme sur les longues series ou
+// un vrai 1RM ne veut rien dire.
+export const setScore = (kg: number | null, reps: number | null) => (kg != null && kg > 0 && reps ? kg * (1 + Math.min(reps, 30) / 30) : null)
+
 // Une entree par seance ou l'exercice a ete fait, de la plus ancienne a la plus recente.
 export function outingsOf(exerciseId: string, lookup: Lookup): Outing[] {
   const out: Outing[] = []
+  const heavy = lookup.exercises.get(exerciseId)?.uses_bodyweight ?? false
   for (const log of lookup.logs.values()) {
     const sets = (lookup.setsByLog.get(log.id) ?? [])
-      .filter((s) => s.completed && s.actual_weight != null && lookup.exerciseOf.get(s.session_block_id) === exerciseId)
+      .filter((s) => s.completed && (s.actual_weight != null || (heavy && s.actual_reps != null)) && lookup.exerciseOfSet(s) === exerciseId)
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.set_index - b.set_index)
     if (!sets.length) continue
     const variant = lookup.variantOf(exerciseId, log.gym_id)
+    // Tractions et dips : la charge soulevee est le poids du corps plus le lest.
+    const body = heavy ? lookup.bodyWeightAt(log.performed_on) : null
+    const total = (kg: number | null) => (body == null ? kg : body + (kg ?? 0))
+    const ref = sets.map((s) => ({ kg: total(logRefWeight(s, variant)), reps: s.actual_reps }))
+    const scores = ref.map((s) => setScore(s.kg, s.reps)).filter((v) => v != null)
     out.push({
       logId: log.id, date: log.performed_on, gymId: log.gym_id, sessionId: log.session_id, sets,
-      raw: measure(sets.map((s) => ({ kg: s.actual_weight, reps: s.actual_reps }))),
-      ref: measure(sets.map((s) => ({ kg: logRefWeight(s, variant), reps: s.actual_reps }))),
+      raw: measure(sets.map((s) => ({ kg: total(s.actual_weight), reps: s.actual_reps }))),
+      ref: measure(ref),
+      score: scores.length ? Math.max(...scores) : null,
     })
   }
   return out.sort((a, b) => a.date.localeCompare(b.date))
@@ -67,7 +80,7 @@ export function recentOutings(block: { id: string; exercise_id: string; row_key:
     if (log.performed_on >= date) continue
     const byBlock = new Map<string, SetLog[]>()
     for (const s of lookup.setsByLog.get(log.id) ?? []) {
-      if (!s.completed || lookup.exerciseOf.get(s.session_block_id) !== block.exercise_id) continue
+      if (!s.completed || lookup.exerciseOfSet(s) !== block.exercise_id) continue
       byBlock.set(s.session_block_id, [...(byBlock.get(s.session_block_id) ?? []), s])
     }
     // Exercice present deux fois dans la seance (lourd puis leger) : on
@@ -99,7 +112,7 @@ export function weeklySets(lookup: Lookup, group: string, weeks: number, today: 
     const week = byWeek.get(mondayOf(log.performed_on))
     if (!week) continue
     for (const s of lookup.setsByLog.get(log.id) ?? []) {
-      const exercise = lookup.exercises.get(lookup.exerciseOf.get(s.session_block_id) ?? '')
+      const exercise = lookup.exercises.get(lookup.exerciseOfSet(s))
       if (!s.completed || !exercise?.counts_in_volume) continue
       if (!group || exercise.primary_muscle_group === group) week.sets += 1
       else if ((exercise.secondary_muscle_groups as string[]).includes(group)) week.sets += 0.5
