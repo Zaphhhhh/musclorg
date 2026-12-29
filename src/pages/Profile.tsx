@@ -1,351 +1,118 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useProfile } from '../hooks/useProfile'
-import { useAuth } from '../hooks/useAuth'
-import Input from '../components/ui/Input'
-import Select from '../components/ui/Select'
-import ChipMultiSelect from '../components/ui/ChipMultiSelect'
-import Button from '../components/ui/Button'
-import {
-  SEX_OPTIONS,
-  EXPERIENCE_LEVELS,
-  EXPERIENCE_LABELS,
-  GOALS,
-  SPORTS,
-} from '../types/profile'
-import type { ExperienceLevel } from '../types/profile'
+import { useState, type FormEvent } from 'react'
+import { Button, Input, NumberField, Page, Select, Label } from '../components/ui'
+import { supabase } from '../lib/supabase'
+import { authError } from '../store/auth'
+import { useStore } from '../store/hooks'
+import { mutate } from '../store/store'
+import { update } from '../store/tables'
+import { EXPERIENCE_LABELS, EXPERIENCE_LEVELS, GOALS, SEX_OPTIONS, SPORTS, accented, type Profile } from '../types/profile'
+
+const options = (values: readonly string[]) => [{ value: '', label: 'Non précisé' }, ...values.map((v) => ({ value: v, label: accented(v) }))]
 
 export default function ProfilePage() {
-  const { profile, loading, updateProfile } = useProfile()
-  const { session, updateEmail, updatePassword } = useAuth()
-
-  const [displayName, setDisplayName] = useState('')
-  const [sex, setSex] = useState('')
-  const [age, setAge] = useState<number | ''>('')
-  const [heightCm, setHeightCm] = useState<number | ''>('')
-  const [weightKg, setWeightKg] = useState<number | ''>('')
-  const [wingspanCm, setWingspanCm] = useState<number | ''>('')
-  const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>('debutant')
-  const [sports, setSports] = useState<string[]>([])
-  const [startMonth, setStartMonth] = useState('')
-  const [goal, setGoal] = useState('')
-
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!profile) return
-    setDisplayName(profile.display_name ?? '')
-    setSex(profile.sex ? profile.sex.charAt(0).toUpperCase() + profile.sex.slice(1) : '')
-    setAge(profile.age ?? '')
-    setHeightCm(profile.height_cm ?? '')
-    setWeightKg(profile.weight_kg ?? '')
-    setWingspanCm(profile.wingspan_cm ?? '')
-    setExperienceLevel((profile.experience_level as ExperienceLevel) ?? 'debutant')
-    setSports(profile.sports ?? [])
-    setStartMonth(profile.training_start_date?.slice(0, 7) ?? '')
-    setGoal(profile.goal ?? '')
-  }, [profile])
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    setSaved(false)
-    setError(null)
-
-    const { error } = await updateProfile({
-      display_name: displayName || null,
-      sex: sex ? sex.toLowerCase() : null,
-      age: age === '' ? null : age,
-      height_cm: heightCm === '' ? null : heightCm,
-      weight_kg: weightKg === '' ? null : weightKg,
-      wingspan_cm: wingspanCm === '' ? null : wingspanCm,
-      experience_level: experienceLevel,
-      sports,
-      training_start_date: startMonth ? `${startMonth}-01` : null,
-      goal: goal || null,
-    })
-
-    setSaving(false)
-    if (error) setError(error)
-    else setSaved(true)
-  }
-
+  const { tables, pending } = useStore()
+  const profile = tables.profiles[0]
   return (
-    <div className="min-h-screen bg-[var(--bg)]">
-      <header className="border-b border-[var(--border)]">
-        <div className="max-w-2xl mx-auto px-6 py-4 flex items-center justify-between">
-          <Link to="/">
-            <Button variant="secondary" className="p-2" aria-label="Retour" title="Retour">
-              ◂
-            </Button>
-          </Link>
-          <h1 className="text-xl">Mon profil</h1>
-          <div />
-        </div>
-      </header>
-      <div className="knurl-divider" />
-
-      <main className="max-w-2xl mx-auto px-6 py-10">
-        {loading ? (
-          <p className="text-[var(--text-muted)]">Chargement...</p>
-        ) : (
-          <form
-            onSubmit={handleSubmit}
-            className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 flex flex-col gap-4"
-          >
-            <Input
-              label="Pseudo"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Ton pseudo"
-            />
-
-            <div className="grid grid-cols-2 gap-4">
-              <Select
-                label="Sexe"
-                options={['', ...SEX_OPTIONS]}
-                value={sex}
-                onChange={(e) => setSex(e.target.value)}
-              />
-              <Input
-                label="Age"
-                type="number"
-                min={0}
-                value={age}
-                onChange={(e) => setAge(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-4">
-              <Input
-                label="Taille (cm)"
-                type="number"
-                min={0}
-                step={0.5}
-                value={heightCm}
-                onChange={(e) => setHeightCm(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-              <Input
-                label="Poids (kg)"
-                type="number"
-                min={0}
-                step={0.5}
-                value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-              <Input
-                label="Envergure (cm)"
-                type="number"
-                min={0}
-                step={0.5}
-                value={wingspanCm}
-                onChange={(e) => setWingspanCm(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            </div>
-
-            <Select
-              label="Niveau d'experience"
-              options={EXPERIENCE_LEVELS.map((l) => EXPERIENCE_LABELS[l])}
-              value={EXPERIENCE_LABELS[experienceLevel]}
-              onChange={(e) => {
-                const level = EXPERIENCE_LEVELS.find(
-                  (l) => EXPERIENCE_LABELS[l] === e.target.value
-                )
-                if (level) setExperienceLevel(level)
-              }}
-            />
-
-            <ChipMultiSelect
-              label="Sports pratiques"
-              options={SPORTS}
-              value={sports}
-              onChange={setSports}
-            />
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-sm text-[var(--text-muted)]">Debut de pratique</label>
-                <input
-                  type="month"
-                  value={startMonth}
-                  onChange={(e) => setStartMonth(e.target.value)}
-                  className="bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-3 py-2.5 text-[var(--text)] focus:border-[var(--accent)] outline-none"
-                />
-              </div>
-              <Select
-                label="Objectif principal"
-                options={['', ...GOALS]}
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-              />
-            </div>
-
-            {error && (
-              <p className="text-sm text-[var(--danger)] bg-[var(--danger)]/10 rounded-md px-3 py-2">
-                {error}
-              </p>
-            )}
-            {saved && (
-              <p className="text-sm text-[var(--success)] bg-[var(--success)]/10 rounded-md px-3 py-2">
-                Profil enregistre.
-              </p>
-            )}
-
-            <Button type="submit" isLoading={saving} className="self-start mt-2">
-              Enregistrer
-            </Button>
-          </form>
-        )}
-
-        {!loading && (
-          <div className="mt-8 flex flex-col gap-6">
-            <EmailSection currentEmail={session?.user.email ?? ''} updateEmail={updateEmail} />
-            <PasswordSection updatePassword={updatePassword} />
-          </div>
-        )}
-      </main>
-    </div>
+    <Page
+      title="Profil"
+      actions={
+        <Button
+          onClick={() => void supabase.auth.signOut()} disabled={pending > 0}
+          title={pending > 0 ? 'Des modifications attendent encore le réseau' : undefined}
+        >
+          Se déconnecter
+        </Button>
+      }
+    >
+      {profile && <ProfileForm key={profile.id} profile={profile} />}
+      <div className="grid gap-8 border-t border-line pt-6 md:grid-cols-2">
+        <AccountForm kind="email" />
+        <AccountForm kind="password" />
+      </div>
+    </Page>
   )
 }
 
-function EmailSection({
-  currentEmail,
-  updateEmail,
-}: {
-  currentEmail: string
-  updateEmail: (email: string) => Promise<{ error: { message: string } | null }>
-}) {
-  const [newEmail, setNewEmail] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSubmitting(true)
-    setMessage(null)
-    setError(null)
-
-    const { error } = await updateEmail(newEmail)
-
-    setSubmitting(false)
-    if (error) setError(error.message)
-    else {
-      setMessage(
-        `Verifie ta boite mail (${newEmail}) pour confirmer le changement. Ton email actuel reste actif tant que ce n'est pas confirme.`
-      )
-      setNewEmail('')
-    }
+function ProfileForm({ profile }: { profile: Profile }) {
+  const [draft, setDraft] = useState(profile)
+  const [saved, setSaved] = useState(false)
+  const patch = (p: Partial<Profile>) => {
+    setDraft((d) => ({ ...d, ...p }))
+    setSaved(false)
   }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const { id: _id, created_at: _c, updated_at: _u, ...data } = draft
+    mutate([update('profiles', profile.id, data)])
+    setSaved(true)
+  }
+  const sports = draft.sports ?? []
+  // La base stocke "homme", la liste affiche "Homme".
+  const sex = SEX_OPTIONS.find((s) => s.toLowerCase() === draft.sex?.toLowerCase()) ?? ''
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="bg-[var(--surface)] border border-[var(--border)] p-6 flex flex-col gap-4"
-    >
-      <h2 className="text-lg normal-case tracking-normal">Email</h2>
-      <p className="text-sm text-[var(--text-muted)]">Actuel: {currentEmail}</p>
-
-      <Input
-        label="Nouvel email"
-        type="email"
-        value={newEmail}
-        onChange={(e) => setNewEmail(e.target.value)}
-        placeholder="nouveau@email.com"
-        required
-      />
-
-      {error && (
-        <p className="text-sm text-[var(--danger)] bg-[var(--danger)]/10 px-3 py-2">{error}</p>
-      )}
-      {message && (
-        <p className="text-sm text-[var(--success)] bg-[var(--success)]/10 px-3 py-2">{message}</p>
-      )}
-
-      <Button type="submit" variant="secondary" isLoading={submitting} className="self-start">
-        Changer l'email
-      </Button>
+    <form onSubmit={submit} className="flex max-w-2xl flex-col gap-4">
+      <Input label="Pseudo" value={draft.display_name ?? ''} onChange={(e) => patch({ display_name: e.target.value || null })} />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Select label="Sexe" value={sex} options={options(SEX_OPTIONS)} onChange={(e) => patch({ sex: e.target.value.toLowerCase() || null })} />
+        <NumberField label="Âge" value={draft.age} onChange={(age) => patch({ age })} />
+        <NumberField label="Poids" unit="kg" value={draft.weight_kg} onChange={(weight_kg) => patch({ weight_kg })} />
+        <NumberField label="Taille" unit="cm" value={draft.height_cm} onChange={(height_cm) => patch({ height_cm })} />
+        <NumberField label="Envergure" unit="cm" value={draft.wingspan_cm} onChange={(wingspan_cm) => patch({ wingspan_cm })} />
+        <Label label="Début de pratique">
+          <input type="month" className="field" value={draft.training_start_date?.slice(0, 7) ?? ''} onChange={(e) => patch({ training_start_date: e.target.value ? `${e.target.value}-01` : null })} />
+        </Label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Select label="Niveau" value={draft.experience_level ?? ''} onChange={(e) => patch({ experience_level: (e.target.value || null) as Profile['experience_level'] })} options={[{ value: '', label: 'Non précisé' }, ...EXPERIENCE_LEVELS.map((l) => ({ value: l, label: EXPERIENCE_LABELS[l] }))]} />
+        <Select label="Objectif" value={draft.goal ?? ''} options={options(GOALS)} onChange={(e) => patch({ goal: e.target.value || null })} />
+      </div>
+      <fieldset>
+        <legend className="mb-2 text-sm text-dim">Sports pratiqués</legend>
+        <div className="flex flex-wrap gap-1.5">
+          {SPORTS.map((s) => {
+            const on = sports.includes(s)
+            return (
+              <button key={s} type="button" aria-pressed={on} onClick={() => patch({ sports: on ? sports.filter((x) => x !== s) : [...sports, s] })} className={`h-9 rounded-md px-3 text-sm ${on ? 'bg-ink font-semibold text-bg' : 'bg-raised text-dim hover:text-ink'}`}>
+                {accented(s)}
+              </button>
+            )
+          })}
+        </div>
+      </fieldset>
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary">Enregistrer</Button>
+        {saved && <span role="status" className="text-good">Profil enregistré.</span>}
+      </div>
     </form>
   )
 }
 
-function PasswordSection({
-  updatePassword,
-}: {
-  updatePassword: (password: string) => Promise<{ error: { message: string } | null }>
-}) {
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+function AccountForm({ kind }: { kind: 'email' | 'password' }) {
+  const [value, setValue] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null)
+  const email = kind === 'email'
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    setMessage(null)
-    setError(null)
-
-    if (newPassword !== confirmPassword) {
-      setError('Les deux mots de passe ne correspondent pas.')
-      return
-    }
-    if (newPassword.length < 6) {
-      setError('Le mot de passe doit faire au moins 6 caracteres.')
-      return
-    }
-
-    setSubmitting(true)
-    const { error } = await updatePassword(newPassword)
-    setSubmitting(false)
-
-    if (error) setError(error.message)
-    else {
-      setMessage('Mot de passe modifie.')
-      setNewPassword('')
-      setConfirmPassword('')
-    }
+    if (!email && value !== confirm) return setMessage({ text: 'Les deux mots de passe ne correspondent pas.', bad: true })
+    setBusy(true)
+    const { error } = await supabase.auth.updateUser(email ? { email: value } : { password: value })
+    setBusy(false)
+    if (error) return setMessage({ text: authError(error), bad: true })
+    setMessage({ text: email ? `Confirme le changement depuis le lien envoyé à ${value}. D'ici là, ton email actuel reste valable.` : 'Mot de passe modifié.', bad: false })
+    setValue('')
+    setConfirm('')
   }
-
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="bg-[var(--surface)] border border-[var(--border)] p-6 flex flex-col gap-4"
-    >
-      <h2 className="text-lg normal-case tracking-normal">Mot de passe</h2>
-
-      <div className="grid grid-cols-2 gap-4">
-        <Input
-          label="Nouveau mot de passe"
-          type="password"
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          autoComplete="new-password"
-          minLength={6}
-          required
-        />
-        <Input
-          label="Confirmer"
-          type="password"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          autoComplete="new-password"
-          minLength={6}
-          required
-        />
-      </div>
-
-      {error && (
-        <p className="text-sm text-[var(--danger)] bg-[var(--danger)]/10 px-3 py-2">{error}</p>
-      )}
-      {message && (
-        <p className="text-sm text-[var(--success)] bg-[var(--success)]/10 px-3 py-2">{message}</p>
-      )}
-
-      <Button type="submit" variant="secondary" isLoading={submitting} className="self-start">
-        Changer le mot de passe
-      </Button>
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <h2 className="text-lg">{email ? "Changer d'email" : 'Changer de mot de passe'}</h2>
+      <Input label={email ? 'Nouvel email' : 'Nouveau mot de passe'} type={email ? 'email' : 'password'} minLength={email ? undefined : 6} autoComplete={email ? 'email' : 'new-password'} required value={value} onChange={(e) => setValue(e.target.value)} />
+      {!email && <Input label="Confirmer" type="password" minLength={6} autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />}
+      {message && <p role="alert" className={message.bad ? 'text-bad' : 'text-good'}>{message.text}</p>}
+      <Button type="submit" className="self-start" disabled={busy}>{email ? "Changer l'email" : 'Changer le mot de passe'}</Button>
     </form>
   )
 }

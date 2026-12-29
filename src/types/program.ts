@@ -1,13 +1,11 @@
-import type { Exercise } from './exercise'
-
 export const PERIODIZATION_TYPES = ['lineaire', 'oscillatoire', 'flat', 'custom'] as const
 export type PeriodizationType = (typeof PERIODIZATION_TYPES)[number]
 
 export const PERIODIZATION_LABELS: Record<PeriodizationType, string> = {
-  lineaire: 'Lineaire',
+  lineaire: 'Linéaire',
   oscillatoire: 'Oscillatoire',
-  flat: 'Flat',
-  custom: 'Custom',
+  flat: 'Constante',
+  custom: 'Libre',
 }
 
 export const DAYS_OF_WEEK = [
@@ -53,6 +51,8 @@ export interface Week {
 export interface Session {
   id: string
   week_id: string
+  // Meme cle = meme seance d'une semaine a l'autre
+  slot_key: string
   name: string
   day_of_week: number | null // 1 = Lundi ... 7 = Dimanche
   order_index: number
@@ -69,9 +69,13 @@ export interface SetIntensity {
   value: number // 1 a 10
 }
 
+export type PlanField = 'sets' | 'reps' | 'kg'
+
 export interface SessionBlock {
   id: string
   session_id: string
+  // Meme cle = meme ligne du tableur d'une semaine a l'autre
+  row_key: string
   exercise_id: string
   order_index: number
   sets: number
@@ -93,6 +97,8 @@ export interface SessionBlock {
   // pertinents, seule duration_minutes compte.
   no_sets_mode: boolean
   duration_minutes: number | null
+  // Formules des cellules, prioritaires sur sets/reps/weight
+  formulas: Partial<Record<PlanField, string>>
   superset_group_id: string | null
   is_accessory: boolean
   created_at: string
@@ -110,13 +116,4 @@ export interface PhaseWithWeeks extends Phase {
 }
 export interface ProgramWithTree extends Program {
   phases: PhaseWithWeeks[]
-}
-
-// Pour la vue "seance a faire": bloc + exercice joints directement
-// (utilise par useSessionDetail, sans passer par tout l'arbre du programme)
-export interface SessionBlockWithExercise extends SessionBlock {
-  exercise: Exercise
-}
-export interface SessionWithExercises extends Session {
-  session_blocks: SessionBlockWithExercise[]
 }

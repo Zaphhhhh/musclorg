@@ -16,6 +16,9 @@ export const MUSCLE_GROUPS = [
 
 export type MuscleGroup = (typeof MUSCLE_GROUPS)[number]
 
+// Les valeurs stockees en base n'ont pas d'accents, l'affichage si.
+export const muscleLabel = (group: string) => (group === 'Epaules' ? 'Épaules' : group)
+
 export interface WarmupStep {
   pct: number
   reps: number
@@ -59,3 +62,26 @@ export type ExerciseInput = Omit<
   Exercise,
   'id' | 'user_id' | 'created_at' | 'updated_at'
 >
+
+export interface Gym {
+  id: string
+  user_id: string
+  name: string
+  color: string
+  order_index: number
+  created_at: string
+}
+
+// Version d'un exercice dans une salle donnee. L'unite de reference est la
+// charge ecrite dans le programme : charge ici = programme * ratio + offset.
+export interface ExerciseVariant {
+  id: string
+  user_id: string
+  exercise_id: string
+  gym_id: string
+  name: string | null
+  ratio: number
+  offset_kg: number
+  increment: number | null
+  created_at: string
+}
