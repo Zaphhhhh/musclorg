@@ -437,6 +437,61 @@ export function saveSet(log: WorkoutLog, blockId: string, index: number, patch: 
   ])
 }
 
+export interface SessionRow {
+  blockId: string
+  exerciseId: string | null // remplacant, null = l'exercice prevu
+  sets: ({ reps: number | null; kg: number | null } & Pick<SetLog, 'planned_reps' | 'planned_weight' | 'planned_ref_weight'>)[]
+}
+
+// Enregistre une seance d'un coup, apres coup. Une ligne sans serie efface ce
+// qui etait note ; les lignes absentes de `rows` ne bougent pas.
+export function saveSession({ sessionId, logId, date, gymId, rows }: {
+  sessionId: string; logId: string | null; date: string; gymId: string | null; rows: SessionRow[]
+}) {
+  const { workout_logs, set_logs } = getState().tables
+  const user = currentUserId()
+  const ops: Op[] = []
+  const existing = workout_logs.find((l) => l.id === logId)
+  let log = existing
+  // Une seance ouverte ce jour-la mais jamais remplie : elle gene ou elle sert.
+  const empty = workout_logs.find((l) => l.id !== logId && l.session_id === sessionId && l.performed_on === date && l.user_id === user)
+  if (existing) {
+    if (empty) ops.push(remove('workout_logs', [empty.id]))
+    if (existing.performed_on !== date || existing.gym_id !== gymId) ops.push(update('workout_logs', existing.id, { performed_on: date, gym_id: gymId }))
+  } else if (empty) {
+    log = empty
+    ops.push(update('workout_logs', empty.id, { gym_id: gymId }))
+  } else {
+    log = {
+      id: uid(), user_id: user, session_id: sessionId, gym_id: gymId, performed_on: date,
+      duration_seconds: null, intensity_rating: null, duration_rating: null, relevance_rating: null, created_at: now(), updated_at: now(),
+    }
+    ops.push(insert('workout_logs', [log]))
+  }
+  const added: SetLog[] = []
+  const gone: string[] = []
+  for (const row of rows) {
+    const known = set_logs.filter((s) => s.workout_log_id === log!.id && s.session_block_id === row.blockId)
+    gone.push(...known.filter((s) => s.set_index >= row.sets.length).map((s) => s.id))
+    row.sets.forEach(({ reps, kg, ...planned }, i) => {
+      const old = known.find((s) => s.set_index === i)
+      const done = { actual_reps: reps, actual_weight: kg, completed: true }
+      // L'objectif fige le jour de la seance reste celui d'origine.
+      if (old?.completed) ops.push(update('set_logs', old.id, done))
+      else if (old) ops.push(update('set_logs', old.id, { ...done, ...planned }))
+      else {
+        added.push({
+          id: uid(), workout_log_id: log!.id, session_block_id: row.blockId, set_index: i, ...done, ...planned,
+          actual_rpe: null, exercise_id: row.exerciseId, comment: null, created_at: now(), updated_at: now(),
+        })
+      }
+    })
+  }
+  if (gone.length) ops.push(remove('set_logs', gone))
+  if (added.length) ops.push(insert('set_logs', added))
+  if (ops.length) mutate(ops)
+}
+
 export const updateLog = (id: string, patch: Partial<WorkoutLog>) => mutate([update('workout_logs', id, patch)])
 export const deleteLog = (id: string) => mutate([remove('workout_logs', [id])])
 

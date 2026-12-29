@@ -9,6 +9,7 @@ import { toCsv } from './export'
 import { outingsOf } from './history'
 import { plateauOf } from './plateau'
 import { warmupSets } from './warmup'
+import { guessDate, parsePerf, perfText } from '../sheet/perf'
 
 // Une ligne "bench" sur plusieurs semaines. done[w] = series faites, null = pas fait.
 type Done = { reps: number; kg: number | null; exercise_id?: string; comment?: string }[] | null
@@ -123,4 +124,29 @@ describe('export', () => {
 it('une pesee ajoutee est visible tout de suite', () => {
   const row = { id: 'a', user_id: 'u', measured_on: '2026-12-01', weight_kg: 79, created_at: '' }
   expect(selectLookup(applyOp(emptyTables(), insert('body_weights', [row]))).bodyWeightAt('2026-12-02')).toBe(79)
+})
+
+describe('saisie apres coup', () => {
+  const kgs = (reps: string, kg: string, planned = 3) => parsePerf(reps, kg, planned)?.map((s) => `${s.reps}x${s.kg}`)
+  it('lit les ecritures courantes', () => {
+    expect(kgs('8/8/6', '82,5')).toEqual(['8x82.5', '8x82.5', '6x82.5'])
+    expect(kgs('3x8', '80/75/75 kg')).toEqual(['8x80', '8x75', '8x75'])
+    expect(kgs('8', '80', 4)).toHaveLength(4)
+    expect(kgs('1x5', '')).toEqual(['5xnull'])
+    expect(kgs('', '')).toBeUndefined()
+  })
+  it.each([['', '80'], ['8/8', '80/75/75'], ['huit', '80'], ['8', 'lourd'], ['40x8', '80']])('refuse %s a %s', (reps, kg) => {
+    expect(() => parsePerf(reps, kg, 3)).toThrow()
+  })
+  it('se relit a l\'identique', () => {
+    for (const sets of [[{ reps: 5, kg: 100 }], [{ reps: 8, kg: 80 }, { reps: 6, kg: 75 }], [{ reps: 8, kg: null }, { reps: 8, kg: null }]]) {
+      const t = perfText(sets)
+      expect(parsePerf(t.reps, t.kg, 3)).toEqual(sets)
+    }
+  })
+  it('devine la date d\'apres la semaine voisine, jamais dans le futur', () => {
+    expect(guessDate(['2026-12-01', null, null], 1, '2026-12-29')).toBe('2026-12-08')
+    expect(guessDate([null, null, '2026-12-22'], 0, '2026-12-29')).toBe('2026-12-08')
+    expect(guessDate(['2026-12-28', null], 1, '2026-12-29')).toBe('2026-12-29')
+  })
 })
