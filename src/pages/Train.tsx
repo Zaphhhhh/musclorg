@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { BackIcon, CheckIcon, MinusIcon, MuteIcon, NoteIcon, PlusIcon, SoundIcon, SwapIcon } from '../components/icons'
-import { Button, Empty, IconButton, Modal, Page, GymLabel, Plate } from '../components/ui'
+import { Button, Empty, IconButton, Modal, Page, GymLabel, Plate, Select } from '../components/ui'
 import { lastGym, rememberGym } from '../lib/current'
 import { fmt, fmtClock, fmtDate, fmtDuration, parseNum, todayISO } from '../lib/format'
 import { recentOutings } from '../lib/history'
@@ -102,6 +102,7 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
     localStorage.setItem(swapKey(sessionId, date), JSON.stringify(next))
   }
   const [swapping, setSwapping] = useState(false)
+  const [seenGym, setSeenGym] = useState('') // salle des dernieres perfs affichees
 
   const slot = sheet?.slots.find((s) => s.sessions[week]?.id === sessionId)
   const logId = log?.id
@@ -259,7 +260,7 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
           onRestore={() => swapFor(step.block.id, step.block.exercise_id)}
         />
         {!step.block.no_sets_mode && doneIn(step) === 0 && <Warmup key={`${step.block.id}:${step.exercise?.id}`} step={step} />}
-        <Recent step={step} gym={gym} gyms={gyms} date={date} lookup={lookup} current={current < 0 ? null : current} />
+        <Recent key={`${step.block.id}:${step.exercise?.id}:${seenGym}`} step={step} place={seenGym} onPlace={setSeenGym} gym={gym} gyms={gyms} date={date} lookup={lookup} current={current < 0 ? null : current} />
         {step.block.no_sets_mode ? (
           <div className="flex flex-col items-start gap-4">
             <p className="wide text-6xl font-extrabold">{step.block.duration_minutes ? `${fmt(step.block.duration_minutes)} min` : 'Durée libre'}</p>
@@ -372,20 +373,30 @@ function Warmup({ step }: { step: Step }) {
   )
 }
 
-// Les deux dernieres semaines, serie par serie : la colonne de la serie en
+// Par defaut les deux dernieres semaines, toutes salles ; ou les dernieres fois
+// dans une salle choisie, avec les charges de la-bas. Serie par serie : la colonne de la serie en
 // cours est mise en avant pour comparer d'un coup d'oeil.
-function Recent({ step, gym, gyms, date, lookup, current }: {
-  step: Step; gym: Gym | null; gyms: Gym[]; date: string; lookup: Lookup; current: number | null
+const NO_GYM = 'sans'
+const PER_GYM = 3
+
+function Recent({ step, place, onPlace, gym, gyms, date, lookup, current }: {
+  step: Step; place: string; onPlace: (id: string) => void; gym: Gym | null; gyms: Gym[]; date: string; lookup: Lookup; current: number | null
 }) {
   const exerciseId = step.exercise?.id ?? step.block.exercise_id
-  const outings = useMemo(() => recentOutings({ ...step.block, exercise_id: exerciseId }, date, lookup), [step.block, exerciseId, date, lookup])
-  if (!outings.length) return null
+  const [more, setMore] = useState(0)
+  const { all, lately } = useMemo(() => {
+    const block = { ...step.block, exercise_id: exerciseId }
+    return { all: recentOutings(block, date, lookup, Infinity), lately: recentOutings(block, date, lookup).length }
+  }, [step.block, exerciseId, date, lookup])
+  if (!all.length) return null
+  const matching = place ? all.filter((o) => (o.gymId ?? NO_GYM) === place) : all
+  const outings = matching.slice(0, (place ? PER_GYM : lately) + more)
   if (step.block.no_sets_mode) {
     return <p className="text-[15px] text-dim">Déjà fait : {outings.map((o) => fmtDate(o.date, { day: 'numeric', month: 'short' })).join(', ')}</p>
   }
 
   const rows = outings.map((o) => {
-    const elsewhere = o.gymId !== (gym?.id ?? null)
+    const elsewhere = !place && o.gymId !== (gym?.id ?? null)
     const from = lookup.variantOf(exerciseId, o.gymId)
     const sets = new Map(o.sets.map((s) => [s.set_index, {
       reps: s.actual_reps,
@@ -401,12 +412,23 @@ function Recent({ step, gym, gyms, date, lookup, current }: {
   const converted = rows.some((r) => [...r.sets.values()].some((s) => s.converted))
 
   return (
-    <section aria-label="Deux dernières semaines" className="flex flex-col gap-1.5">
-      <div className="no-bar overflow-x-auto">
+    <section aria-label="Dernières séances" className="flex flex-col gap-1.5">
+      {(place !== '' || gyms.length > 1 || new Set(all.map((o) => o.gymId)).size > 1) && (
+        <Select
+          aria-label="Voir les perfs de" value={place} onChange={(e) => onPlace(e.target.value)}
+          options={[
+            { value: '', label: 'Perfs de toutes les salles' },
+            ...gyms.map((g) => ({ value: g.id, label: `Perfs à ${g.name}` })),
+            ...(place === NO_GYM || all.some((o) => !o.gymId) ? [{ value: NO_GYM, label: 'Perfs sans salle' }] : []),
+          ]}
+        />
+      )}
+      {!outings.length && <p className="text-[15px] text-dim">Jamais fait dans cette salle.</p>}
+      {outings.length > 0 && <div className="no-bar overflow-x-auto">
         <table className="w-full border-collapse text-[15px]">
           <thead>
             <tr className="text-xs text-dim">
-              <th scope="col" className="py-1 pr-2 text-left font-normal">2 dernières semaines</th>
+              <th scope="col" className="py-1 pr-2 text-left font-normal">{place || more ? 'Dernières fois' : '2 dernières semaines'}</th>
               {Array.from({ length: columns }, (_, i) => (
                 <th key={i} scope="col" className={`rounded-t-md px-1.5 font-normal ${i === current ? 'bg-panel text-ink' : ''}`}><span className="sr-only">Série </span>{i + 1}</th>
               ))}
@@ -434,7 +456,11 @@ function Recent({ step, gym, gyms, date, lookup, current }: {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
+      {matching.length > outings.length && (
+        <button type="button" className="self-start py-1 text-sm text-link underline" onClick={() => setMore(more + 5)}>Voir les séances d'avant</button>
+      )}
+      {place !== '' && place !== (gym?.id ?? NO_GYM) && outings.length > 0 && <p className="text-[13px] text-dim">Reps × kg, charges de cette salle, sans conversion.</p>}
       {converted && <p className="text-[13px] text-dim">Reps × kg, converti pour cette salle.</p>}
       {notes.map((n) => (
         <p key={n.key} className="text-[13px] text-dim">{fmtDate(n.date, { day: 'numeric', month: 'short' })}, série {n.i + 1} : <span className="text-ink">{n.note}</span></p>

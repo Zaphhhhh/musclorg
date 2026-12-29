@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CheckIcon, MoreIcon, PlusIcon, SwapIcon } from '../components/icons'
+import { CheckIcon, MoreIcon, NoteIcon, PlusIcon, SwapIcon } from '../components/icons'
 import { Button, Empty, Plate } from '../components/ui'
 import { fmt, fmtDate } from '../lib/format'
 import { toGym } from '../lib/gyms'
@@ -11,6 +11,7 @@ import { DAYS_OF_WEEK, type PhaseWithWeeks, type PlanField, type SessionBlock } 
 import { ExercisePicker } from '../components/ExercisePicker'
 import { cellSource, parseCell } from './edit'
 import { FormulaBar } from './FormulaBar'
+import { LogForm } from './LogForm'
 import { ProgressionForm } from './ProgressionForm'
 import { CellDetails, RowMenu, SlotForm, WeekMenu } from './SheetMenus'
 import type { SheetRow, SheetSlot } from './model'
@@ -27,6 +28,7 @@ type MenuState =
   | { type: 'week'; week: number }
   | { type: 'add'; slot: SheetSlot }
   | { type: 'details'; row: SheetRow; week: number }
+  | { type: 'log'; slot: SheetSlot; week: number; row: string | null }
   | { type: 'progression'; row: SheetRow; week: number; field: PlanField }
 
 export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; currentWeekId?: string }) {
@@ -237,7 +239,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
           select(selection ?? { row: sheet.rows[0].key, week: Math.max(0, currentWeek), field: 'sets' })
           focusBar()
         }}
-        className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none"
+        className="relative min-h-0 flex-1 overflow-auto overscroll-contain outline-none"
       >
         <table className="grid-sheet">
           <thead>
@@ -287,6 +289,9 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
       {menu?.type === 'slot' && <SlotForm sheet={sheet} slot={menu.slot} onClose={() => setMenu(null)} />}
       {menu?.type === 'week' && <WeekMenu sheet={sheet} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'details' && <CellDetails row={menu.row} week={menu.week} onClose={() => setMenu(null)} />}
+      {menu?.type === 'log' && (
+        <LogForm evaluator={evaluator} lookup={lookup} slot={menu.slot} week={menu.week} focusRow={menu.row} onClose={() => setMenu(null)} />
+      )}
       {menu?.type === 'progression' && (
         <ProgressionForm sheet={sheet} lookup={lookup} {...menu} onClose={() => setMenu(null)} />
       )}
@@ -331,6 +336,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
                     {fmtDate(log.performed_on)}
                   </Link>
                 ) : (
+                  <span className="inline-flex items-center gap-1">
                   <button
                     type="button"
                     className={`h-8 rounded-sm px-3 text-sm ${phase.weeks[w].id === currentWeekId ? 'bg-accent font-semibold text-white hover:bg-accent-hi' : 'text-dim hover:text-ink'}`}
@@ -338,6 +344,15 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
                   >
                     S'entraîner
                   </button>
+                  {slot.rows.some((r) => r.cells[w]) && (
+                    <button
+                      type="button" className="flex h-8 items-center gap-1 rounded-sm px-2 text-sm text-dim hover:text-ink" title="Noter une séance déjà faite"
+                      onClick={() => commit() && setMenu({ type: 'log', slot, week: w, row: null })}
+                    >
+                      <NoteIcon size={16} /> Noter
+                    </button>
+                  )}
+                  </span>
                 )}
               </td>
             )
@@ -417,7 +432,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
       )
     }
 
-    let real = <span className="text-dim/40">·</span>
+    let real = <span className="grid place-items-center text-dim/40"><NoteIcon size={14} /></span>
     const swapped = done?.find((s) => s.exercise_id && s.exercise_id !== block.exercise_id)
     if (done && swapped) {
       const name = `Remplacé par ${lookup.exercises.get(swapped.exercise_id!)?.name ?? 'un autre exercice'}`
@@ -465,7 +480,13 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
           FIELDS.map(cell)
         )}
         <td className={`real px-1! text-center ${['reel', 'rreps', 'ok', 'rpe'].some((m) => sources.has(`${row.key}|${week}|${m}`)) ? 'source' : ''}`}>
-          {real}
+          <button
+            type="button" className="h-10 w-full rounded-sm hover:bg-raised"
+            aria-label={`${done ? 'Modifier' : 'Noter'} la perf L${row.line}, semaine ${week + 1}`}
+            onClick={() => commit() && setMenu({ type: 'log', slot: sheet!.slots.find((s) => s.key === row.slotKey)!, week, row: row.key })}
+          >
+            {real}
+          </button>
         </td>
       </Fragment>
     )
