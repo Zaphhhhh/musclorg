@@ -28,6 +28,7 @@ export function FormulaBar({ inputRef, ...props }: {
   onCancel: () => void
   onProgress: (formula: string) => void
   onCopyRight: () => void
+  onRule: () => void
   onDetails: () => void
 }) {
   const { cell, draft, source, error } = props
@@ -103,6 +104,7 @@ export function FormulaBar({ inputRef, ...props }: {
                 )}
               </span>
             )}
+            <Button size="sm" onClick={props.onRule}>Progression…</Button>
             {props.hasNext && (
               <>
                 <span className="text-dim">Semaines suivantes :</span>
@@ -120,7 +122,7 @@ export function FormulaBar({ inputRef, ...props }: {
                   )}
                 </span>
                 {cell.field === 'kg' && (
-                  <Button size="sm" disabled={n == null} onClick={() => props.onProgress(`=SI(rreps>=prec.reps; réel+${fmt(n)}; réel)`)}>
+                  <Button size="sm" disabled={n == null} onClick={() => props.onProgress(`=SI(réussi; réel+${fmt(n)}; réel)`)}>
                     + {fmt(n)} si réussi
                   </Button>
                 )}
@@ -145,12 +147,17 @@ const EXAMPLES: [string, string][] = [
   ['+2,5', '2,5 de plus que la semaine précédente'],
   ['+5%', '5 % de plus que la semaine précédente'],
   ['=réel+2,5', '2,5 de plus que ce que tu as vraiment fait'],
-  ['=SI(rreps>=prec.reps; réel+2,5; réel)', 'Augmente seulement si toutes les reps sont passées'],
-  ['=L3*90%', '90 % de la ligne 3, même semaine (back-off)'],
+  ['=SI(réussi; réel+2,5; réel)', 'Augmente seulement si toutes les séries sont réussies'],
+  ['=SI(rreps>=12; réel+2,5; réel)', 'Augmente quand chaque série atteint 12 reps'],
+  ['=prec2+5', '5 de plus que deux semaines avant, décharges sautées'],
+  ['=S-1', 'La colonne juste avant, décharge comprise'],
+  ['=L3*90%', '90 % de la ligne 3, même semaine (back-off, autre séance)'],
+  ['=precL3.réel', 'Ce que tu as fait sur la ligne 3 la semaine précédente'],
+  ['=prec.kg1', 'La charge de la première série seulement'],
   ['=S1*1,1', 'La semaine 1 plus 10 %'],
   ['=dern+2,5', "2,5 de plus que la dernière fois que l'exo apparaît, même dans une autre séance"],
   ['=75%*PR', '75 % de ton record sur cet exercice'],
-  ['100/90/90', 'Une charge différente par série'],
+  ['100/90/90', 'Une charge différente par série. Une formule qui en part garde les écarts'],
 ]
 
 function FormulaHelp({ onClose }: { onClose: () => void }) {
@@ -167,7 +174,7 @@ function FormulaHelp({ onClose }: { onClose: () => void }) {
       <div className="mt-3 flex flex-col gap-2 text-sm leading-relaxed text-dim">
         <p>« prec » saute les décharges : la semaine d'après repart de ta dernière semaine normale.</p>
         <p>Tant qu'une séance n'est pas faite, « réel » suppose l'objectif atteint. Les semaines suivantes se recalculent dès que tu enregistres tes séries.</p>
-        <p>Pendant la saisie d'une formule, touche une cellule pour insérer sa référence. Fonctions : SI, MAX, MIN, MOYENNE, ARRONDI.</p>
+        <p>Pendant la saisie d'une formule, touche une cellule pour insérer sa référence. S-1 suit quand tu recopies la formule, S1 vise toujours la semaine 1. Fonctions : SI, ET, OU, MAX, MIN, MOYENNE, ARRONDI.</p>
       </div>
     </Modal>
   )

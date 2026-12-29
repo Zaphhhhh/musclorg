@@ -3,14 +3,16 @@
 
 export class FormulaError extends Error {}
 
-export type Metric = 'sets' | 'reps' | 'kg' | 'reel' | 'rreps'
+export type Metric = 'sets' | 'reps' | 'kg' | 'reel' | 'rreps' | 'ok'
 
 export interface Ref {
-  // Semaine absolue (S3), relative (prec) ou celle de la cellule
-  week: { type: 'abs'; n: number } | { type: 'prev' } | { type: 'last' } | { type: 'same' }
+  // Semaine absolue (S3), n-ieme semaine normale en arriere (prec, prec2),
+  // decalage brut decharges comprises (S-2), ou semaine de la cellule
+  week: { type: 'abs' | 'prev' | 'back'; n: number } | { type: 'last' } | { type: 'same' }
   // Cle de la ligne visee, null = ligne de la cellule
   row: string | null
   metric: Metric | null
+  set: number | null // .kg2 : la deuxieme serie seulement
 }
 
 export interface Scope {
@@ -33,6 +35,7 @@ const METRICS: Record<string, Metric> = {
   sets: 'sets',
   reel: 'reel',
   rreps: 'rreps',
+  reussi: 'ok',
 }
 
 const FUNCTIONS: Record<string, string> = {
@@ -42,20 +45,40 @@ const FUNCTIONS: Record<string, string> = {
   MIN: 'MIN',
   MOYENNE: 'MOYENNE',
   ARRONDI: 'ARRONDI',
+  ET: 'ET',
+  AND: 'ET',
+  OU: 'OU',
+  OR: 'OU',
 }
 
 const strip = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 const NUM = /^\d+(?:[.,]\d+)?/
-const WORD = /^(?:([a-z]+?\d*)(L(?:\{[^}]*\}|\d+))|([a-z]+\d*))(?:\.([a-z]+))?/i
-const ROW = /^L(?:\{([^}]*)\}|\d+)(?:\.([a-z]+))?/i
+const WORD = /^(?:([a-z]+?\d*)(L(?:\{[^}]*\}|\d+))|([a-z]+\d*))(?:\.([a-z]+\d*))?/i
+const ROW = /^L(?:\{([^}]*)\}|\d+)(?:\.([a-z]+\d*))?/i
+const BACK = /^S-(\d+)(L(?:\{[^}]*\}|\d+))?(?:\.([a-z]+\d*))?/i
 const OP = /^(<=|>=|<>|[-+*/();<>=%×])/
 
-function metricOf(name: string | undefined): Metric | null {
-  if (!name) return null
-  const m = METRICS[name.toLowerCase()]
-  if (!m) throw new FormulaError(`« .${name} » n'existe pas. Utilise .kg, .reps, .series, .reel ou .rreps.`)
-  return m
+type Column = Pick<Ref, 'metric' | 'set'>
+
+// "kg", "reel" ou "kg2" (deuxieme serie)
+function columnOf(name: string | undefined): Column {
+  if (!name) return { metric: null, set: null }
+  const [, base, digits] = /^([a-z]+)(\d*)$/i.exec(name)!
+  const metric = METRICS[base.toLowerCase()]
+  if (!metric) throw new FormulaError(`« .${name} » n'existe pas. Utilise .kg, .reps, .series, .réel, .rreps ou .réussi.`)
+  if (!digits) return { metric, set: null }
+  if (metric === 'sets' || metric === 'ok' || Number(digits) < 1) {
+    throw new FormulaError(`« .${name} » n'existe pas. Un numéro de série va avec .kg, .reps, .réel ou .rreps.`)
+  }
+  return { metric, set: Number(digits) }
+}
+
+function rowOf(text: string | undefined): string | null {
+  if (!text) return null
+  const key = /\{([^}]*)\}/.exec(text)?.[1]
+  if (key == null) throw new FormulaError(`La ligne ${text} n'existe pas.`)
+  return key
 }
 
 function tokenize(source: string): Token[] {
@@ -67,7 +90,9 @@ function tokenize(source: string): Token[] {
       out.push({ t: 'num', v: Number(m[0].replace(',', '.')) })
     } else if ((m = ROW.exec(s))) {
       if (m[1] == null) throw new FormulaError(`La ligne ${m[0]} n'existe pas.`)
-      out.push({ t: 'ref', v: { week: { type: 'same' }, row: m[1], metric: metricOf(m[2]) } })
+      out.push({ t: 'ref', v: { week: { type: 'same' }, row: m[1], ...columnOf(m[2]) } })
+    } else if ((m = BACK.exec(s))) {
+      out.push({ t: 'ref', v: { week: { type: 'back', n: Number(m[1]) }, row: rowOf(m[2]), ...columnOf(m[3]) } })
     } else if ((m = OP.exec(s))) {
       out.push({ t: 'op', v: m[0] === '×' ? '*' : m[0] })
     } else if ((m = WORD.exec(s))) {
@@ -83,22 +108,22 @@ function tokenize(source: string): Token[] {
 function word(m: RegExpExecArray): Token {
   const base = m[1] ?? m[3]
   const name = base.toUpperCase()
-  const row = m[2] ? (/\{([^}]*)\}/.exec(m[2])?.[1] ?? null) : null
-  if (m[2] && row == null) throw new FormulaError(`La ligne ${m[2]} n'existe pas.`)
-  const metric = metricOf(m[4])
+  const row = rowOf(m[2])
+  const column = columnOf(m[4])
   const week = /^S(\d+)$/.exec(name)
-  if (week) return { t: 'ref', v: { week: { type: 'abs', n: Number(week[1]) }, row, metric } }
-  if (name === 'PREC') return { t: 'ref', v: { week: { type: 'prev' }, row, metric } }
-  if (!row && name === 'DERN') return { t: 'ref', v: { week: { type: 'last' }, row, metric } }
-  if (!row && !metric) {
+  if (week) return { t: 'ref', v: { week: { type: 'abs', n: Number(week[1]) }, row, ...column } }
+  const prev = /^PREC(\d*)$/.exec(name)
+  if (prev && prev[1] !== '0') return { t: 'ref', v: { week: { type: 'prev', n: Number(prev[1] || 1) }, row, ...column } }
+  if (!row && name === 'DERN') return { t: 'ref', v: { week: { type: 'last' }, row, ...column } }
+  if (!row && !column.metric) {
     if (name === 'PR') return { t: 'pr' }
     if (FUNCTIONS[name]) return { t: 'fn', v: FUNCTIONS[name] }
-    // reel et rreps seuls : ce qui a ete fait la fois precedente
-    if (name === 'REEL') return { t: 'ref', v: { week: { type: 'prev' }, row, metric: 'reel' } }
-    if (name === 'RREPS') return { t: 'ref', v: { week: { type: 'prev' }, row, metric: 'rreps' } }
-    // kg, reps, series seuls : une autre colonne de la meme cellule
-    if (METRICS[base.toLowerCase()]) {
-      return { t: 'ref', v: { week: { type: 'same' }, row, metric: METRICS[base.toLowerCase()] } }
+    if (METRICS[base.toLowerCase().replace(/\d+$/, '')]) {
+      const own = columnOf(base)
+      // reel, rreps et reussi seuls : ce qui a ete fait la fois precedente.
+      // kg, reps, series seuls : une autre colonne de la meme cellule.
+      const done = own.metric === 'reel' || own.metric === 'rreps' || own.metric === 'ok'
+      return { t: 'ref', v: { week: done ? { type: 'prev', n: 1 } : { type: 'same' }, row, ...own } }
     }
   }
   throw new FormulaError(`« ${m[0]} » n'est pas reconnu.`)
@@ -246,6 +271,11 @@ function call(name: string, args: Node[]): Node {
     case 'SI':
       if (args.length !== 3) throw new FormulaError('SI attend trois valeurs : SI(condition ; alors ; sinon).')
       return (s) => plain(real(args[real(args[0](s)) !== 0 ? 1 : 2](s)))
+    // Comme SI, on s'arrete des que la reponse est connue.
+    case 'ET':
+      return (s) => plain(args.every((a) => real(a(s)) !== 0) ? 1 : 0)
+    case 'OU':
+      return (s) => plain(args.some((a) => real(a(s)) !== 0) ? 1 : 0)
     case 'MAX':
       return (s) => plain(Math.max(...all(s)))
     case 'MIN':
@@ -265,7 +295,7 @@ function call(name: string, args: Node[]): Node {
 // A l'ecran une ligne s'appelle L4 ; en base on garde sa cle, L{cle}, pour
 // qu'ajouter ou deplacer une ligne ne casse aucune formule.
 
-const LINE_REF = /(?<![a-z])((?:S\d+|pr[eé]c)?)L(\d+)(?![\d{])/gi
+const LINE_REF = /(?<![a-z])((?:S-?\d+|pr[eé]c\d*)?)L(\d+)(?![\d{])/gi
 const KEY_REF = /L\{([^}]*)\}/g
 
 export const toStored = (display: string, keyOfLine: (line: number) => string | undefined) =>

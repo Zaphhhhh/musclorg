@@ -11,6 +11,7 @@ import { DAYS_OF_WEEK, type PhaseWithWeeks, type PlanField, type SessionBlock } 
 import { ExercisePicker } from '../components/ExercisePicker'
 import { cellSource, parseCell } from './edit'
 import { FormulaBar } from './FormulaBar'
+import { ProgressionForm } from './ProgressionForm'
 import { CellDetails, RowMenu, SlotForm, WeekMenu } from './SheetMenus'
 import type { SheetRow, SheetSlot } from './model'
 import { joinReps, shortReps } from './summary'
@@ -26,6 +27,7 @@ type MenuState =
   | { type: 'week'; week: number }
   | { type: 'add'; slot: SheetSlot }
   | { type: 'details'; row: SheetRow; week: number }
+  | { type: 'progression'; row: SheetRow; week: number; field: PlanField }
 
 export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; currentWeekId?: string }) {
   const { sheet, evaluator, lookup } = useSheet(phase)
@@ -146,7 +148,11 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         const sameWeek = week === selection.week
         const sameRow = row.key === selection.row
         const suffix = field === selection.field ? '' : `.${{ sets: 'series', reps: 'reps', kg: 'kg' }[field]}`
-        const ref = `${sameWeek ? '' : `S${week + 1}`}${sameRow && !sameWeek ? '' : `L${row.line}`}${suffix}`
+        // Une reference relative (S-1) suit quand on recopie la formule. La
+        // semaine 1 sert plutot de point de depart fixe.
+        const back = selection.week - week
+        const at = sameWeek ? '' : back === 1 || (back > 1 && week > 0) ? `S-${back}` : `S${week + 1}`
+        const ref = `${at}${sameRow && !sameWeek ? '' : `L${row.line}`}${suffix}`
         const text = draft.slice(0, caret) + ref + draft.slice(caret)
         setDraft(text)
         setFocus({ caret: caret + ref.length })
@@ -216,6 +222,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         }}
         onProgress={progress}
         onCopyRight={copyRight}
+        onRule={() => selection && selectedRow && commit() && setMenu({ type: 'progression', row: selectedRow, week: selection.week, field: selection.field })}
         onDetails={() => selection && selectedRow && commit() && setMenu({ type: 'details', row: selectedRow, week: selection.week })}
       />
 
@@ -280,6 +287,9 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
       {menu?.type === 'slot' && <SlotForm sheet={sheet} slot={menu.slot} onClose={() => setMenu(null)} />}
       {menu?.type === 'week' && <WeekMenu sheet={sheet} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'details' && <CellDetails row={menu.row} week={menu.week} onClose={() => setMenu(null)} />}
+      {menu?.type === 'progression' && (
+        <ProgressionForm sheet={sheet} lookup={lookup} {...menu} onClose={() => setMenu(null)} />
+      )}
       {menu?.type === 'add' && (
         <ExercisePicker
           title={`Ajouter à ${menu.slot.name}`}
@@ -445,7 +455,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         ) : (
           FIELDS.map(cell)
         )}
-        <td className={`real px-1! text-center ${sources.has(`${row.key}|${week}|reel`) || sources.has(`${row.key}|${week}|rreps`) ? 'source' : ''}`}>
+        <td className={`real px-1! text-center ${['reel', 'rreps', 'ok'].some((m) => sources.has(`${row.key}|${week}|${m}`)) ? 'source' : ''}`}>
           {real}
         </td>
       </Fragment>

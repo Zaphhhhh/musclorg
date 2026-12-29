@@ -390,6 +390,10 @@ export function fillRight(sheet: Sheet, row: SheetRow, week: number, patchFor: (
   return ops.length
 }
 
+// Plusieurs cellules d'un coup, annulables ensemble.
+export const patchBlocks = (patches: [string, Partial<SessionBlock>][]) =>
+  mutate(patches.map(([id, patch]) => update('session_blocks', id, patch)), { undo: true })
+
 export function copyField(source: SessionBlock, field: PlanField, target: SessionBlock): Partial<SessionBlock> {
   const formulas = { ...target.formulas }
   if (source.formulas?.[field]) formulas[field] = source.formulas[field]

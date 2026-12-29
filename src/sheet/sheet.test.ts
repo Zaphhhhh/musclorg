@@ -4,6 +4,7 @@ import { createEvaluator, type Actual } from './evaluate'
 import { cellSource, parseCell, shiftLoad } from './edit'
 import { compile, dropWeek, toDisplay } from './formula'
 import { buildSheet } from './model'
+import { doublePatches, patchedPhase, ruleFormula, rulePatches, type Rule } from './progression'
 import { logRefWeight, toGym, toRef } from '../lib/gyms'
 
 type Input = { kg?: string; reps?: string; sets?: string }
@@ -164,5 +165,101 @@ describe('equivalences entre salles', () => {
     const planned = toGym(82.5, machine)
     expect(logRefWeight({ actual_weight: planned, planned_weight: planned, planned_ref_weight: 82.5 }, machine)).toBe(82.5)
     expect(logRefWeight({ actual_weight: 75, planned_weight: planned, planned_ref_weight: 82.5 }, machine)).toBe(87.5)
+  })
+})
+
+const sets = (kgs: number[], reps: number[]): Actual => ({
+  kg: Math.max(...kgs), reps: Math.min(...reps), sets: kgs.length, bySet: kgs.map((kg, i) => ({ kg, reps: reps[i] })),
+})
+
+describe('relations libres entre seances', () => {
+  it('prec2 saute les decharges, S-2 non', () => {
+    const { kg } = setup([[{ kg: '80' }, { kg: '90' }, { kg: '50' }, { kg: '=prec2+1' }, { kg: '=S-2+1' }]], { deload: [3] })
+    expect(kg(0, 4).value).toBe(81)
+    expect(kg(0, 5).value).toBe(51)
+  })
+  it('signale une semaine trop lointaine', () => {
+    const { kg } = setup([[{ kg: '80' }, { kg: '=prec2' }], [{ kg: '80' }, { kg: '=S-3' }]])
+    expect(kg(0, 2).error).toContain('2 semaines')
+    expect(kg(1, 2).error).toContain('S-3')
+  })
+  it('vise une autre ligne une autre semaine, et la garde apres un aller-retour', () => {
+    const { sheet, kg } = setup([[{ kg: '100' }, { kg: '110' }, { kg: '120' }], [{}, {}, { kg: '=prec2L1.kg*50%' }]])
+    expect(kg(1, 3).value).toBe(50)
+    expect(cellSource(sheet, sheet.rows[1].cells[2]!, 'kg')).toBe('=prec2L1.kg*50%')
+    const back = parseCell(sheet, sheet.rows[1].cells[2]!, 'kg', '=S-1L1+5')
+    expect(back.formulas!.kg).toBe('=S-1L{row-0}+5')
+  })
+  it('lit une serie precise', () => {
+    const { kg } = setup([[{ kg: '100/90/80' }, { kg: '=prec.kg2+1' }, { kg: '=prec2.réel3' }]], {
+      actual: { 'b0-0': sets([100, 90, 85], [8, 8, 8]) },
+    })
+    expect(kg(0, 2).value).toBe(91)
+    expect(kg(0, 3).value).toBe(85)
+  })
+  it('+2,5 garde des charges differentes par serie', () => {
+    const { ev } = setup([[{ kg: '100/90/90' }, { kg: '+2,5' }, { kg: '+10%' }]])
+    expect(ev.plannedSets('row-0', 1).map((s) => s.kg)).toEqual([102.5, 92.5, 92.5])
+    expect(ev.plannedSets('row-0', 2).map((s) => s.kg)).toEqual([112.75, 101.75, 101.75])
+  })
+  it('reel suit chaque serie quand les charges prevues different', () => {
+    const { ev } = setup([[{ kg: '100/90/90' }, { kg: '=réel+5' }]], { actual: { 'b0-0': sets([100, 95, 90], [8, 8, 8]) } })
+    expect(ev.plannedSets('row-0', 1).map((s) => s.kg)).toEqual([105, 100, 95])
+  })
+  it('reel reste la plus lourde quand la charge prevue est unique', () => {
+    const { ev } = setup([[{ kg: '60' }, { kg: '=réel+5' }]], { actual: { 'b0-0': sets([60, 65, 65], [8, 8, 8]) } })
+    expect(ev.plannedSets('row-0', 1).map((s) => s.kg)).toEqual([70, 70, 70])
+  })
+  it('reussi demande toutes les series, chacune a ses reps', () => {
+    const run = (actual: Actual) =>
+      setup([[{ kg: '80', reps: '10/8/6' }, { kg: '=SI(réussi; prec+5; prec)' }]], { actual: { 'b0-0': actual } }).kg(0, 2).value
+    expect(run(sets([80, 80, 80], [10, 8, 6]))).toBe(85)
+    expect(run(sets([80, 80, 80], [10, 7, 6]))).toBe(80)
+    expect(run(sets([80, 80], [10, 8]))).toBe(80)
+  })
+  it('ET et OU', () => {
+    const run = (s: string) => compile(s)({ ref: () => 0, pr: () => 0 })
+    expect(run('=SI(ET(1<2;3<2);1;0)')).toBe(0)
+    expect(run('=SI(OU(1<2;3<2);1;0)')).toBe(1)
+  })
+  it('une boucle par une serie precise reste une erreur', () => {
+    const { kg } = setup([[{ kg: '=kg1+1' }]])
+    expect(kg(0, 1).error).toBeTruthy()
+  })
+})
+
+describe('reglage de progression', () => {
+  const rule: Rule = {
+    line: null, when: 'prec', read: 'plan', sign: 1, amount: 2.5, unit: 'abs',
+    condition: 'always', minReps: 8, otherwise: 'keep', downPct: 10, every: 1,
+  }
+  it('ecrit des formules lisibles', () => {
+    expect(ruleFormula(rule, 'kg')).toBe('=prec+2,5')
+    expect(ruleFormula({ ...rule, read: 'real', condition: 'success' }, 'kg')).toBe('=SI(réussi; réel+2,5; réel)')
+    expect(ruleFormula({ ...rule, line: 3, when: '', sign: -1, amount: 10, unit: 'pct' }, 'kg')).toBe('=L3-10%')
+    expect(ruleFormula({ ...rule, line: 3, when: 'prec2', read: 'real', condition: 'reps', otherwise: 'down' }, 'kg'))
+      .toBe('=SI(prec2L3.rreps>=8; prec2L3.réel+2,5; prec2L3.réel-10%)')
+  })
+  const preview = (s: ReturnType<typeof setup>, patches: ReturnType<typeof rulePatches>, field: 'kg' | 'reps' = 'kg') => {
+    const sheet = buildSheet(patchedPhase(s.sheet.phase, s.sheet.rows[0], patches))
+    const ev = createEvaluator(sheet, () => null, () => null)
+    return sheet.weeks.map((_, w) => ev.cell('row-0', w, field).value)
+  }
+  it('augmente une semaine sur deux', () => {
+    const s = setup([[{ kg: '80' }, {}, {}, {}, {}]])
+    expect(preview(s, rulePatches(s.sheet, s.sheet.rows[0], 'kg', [1, 2, 3, 4], { ...rule, every: 2 }))).toEqual([80, 80, 82.5, 82.5, 85])
+  })
+  it('double progression : les reps montent, puis la charge', () => {
+    const s = setup([[{ kg: '80', reps: '8' }, {}, {}, {}, {}]])
+    const patches = doublePatches(s.sheet, s.sheet.rows[0], [1, 2, 3, 4], { from: 8, to: 10, amount: 2.5 })
+    expect(preview(s, patches, 'reps')).toEqual([8, 9, 10, 8, 9])
+    expect(preview(s, patches)).toEqual([80, 80, 80, 82.5, 82.5])
+  })
+  it('double progression : une seance ratee ne descend pas sous la fourchette', () => {
+    const s = setup([[{ kg: '80', reps: '8' }, {}]])
+    const patches = doublePatches(s.sheet, s.sheet.rows[0], [1], { from: 8, to: 12, amount: 2.5 })
+    const sheet = buildSheet(patchedPhase(s.sheet.phase, s.sheet.rows[0], patches))
+    const ev = createEvaluator(sheet, (id) => (id === 'b0-0' ? sets([80, 80, 80], [8, 8, 6]) : null), () => null)
+    expect([ev.cell('row-0', 1, 'reps').value, ev.cell('row-0', 1, 'kg').value]).toEqual([8, 80])
   })
 })

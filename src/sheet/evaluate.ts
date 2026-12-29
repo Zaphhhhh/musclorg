@@ -8,6 +8,7 @@ export interface Actual {
   kg: number | null
   reps: number | null // la serie la plus faible : "toutes les series ont atteint N"
   sets: number
+  bySet?: ({ kg: number | null; reps: number | null } | undefined)[] // range par numero de serie
 }
 
 export interface CellResult {
@@ -59,9 +60,11 @@ export function createEvaluator(
   const cache = new Map<string, CellResult>()
   const running = new Set<string>()
 
-  function previousWeek(row: SheetRow, week: number): number {
+  function previousWeek(row: SheetRow, week: number, n: number): number {
     // Une decharge n'est pas une base de progression : on la saute.
-    for (let w = week - 1; w >= 0; w--) if (row.cells[w] && !sheet.weeks[w].is_deload) return w
+    let left = n
+    for (let w = week - 1; w >= 0; w--) if (row.cells[w] && !sheet.weeks[w].is_deload && --left === 0) return w
+    if (n > 1) throw new FormulaError(`Il n'y a pas ${n} semaines normales avant celle-ci.`)
     for (let w = week - 1; w >= 0; w--) if (row.cells[w]) return w
     throw new FormulaError("Pas de semaine précédente pour cette ligne.")
   }
@@ -85,7 +88,10 @@ export function createEvaluator(
       case 'same':
         return [row, week]
       case 'prev':
-        return [row, previousWeek(row, week)]
+        return [row, previousWeek(row, week, ref.week.n)]
+      case 'back':
+        if (week < ref.week.n) throw new FormulaError(`Il n'y a pas de semaine S-${ref.week.n} ici.`)
+        return [row, week - ref.week.n]
       case 'last':
         return lastOccurrence(from, week)
       case 'abs': {
@@ -96,14 +102,36 @@ export function createEvaluator(
     }
   }
 
-  function read(row: SheetRow, week: number, metric: Metric): number {
+  // Toutes les series prevues faites, chacune a ses reps ?
+  function succeeded(row: SheetRow, week: number): number {
+    const block = row.cells[week]
+    if (!block) throw new FormulaError(`La cellule L${row.line}, S${week + 1} est vide.`)
+    const actual = actualOf(block.id)
+    if (!actual) return 1
+    const planned = plannedSets(row.key, week)
+    if (actual.sets < planned.length) return 0
+    const reps = (i: number) => (actual.bySet ? actual.bySet[i]?.reps : actual.reps) ?? 0
+    return planned.every((p, i) => reps(i) >= (p.reps ?? 0)) ? 1 : 0
+  }
+
+  // `at` : serie en cours de calcul. On ne lit serie par serie que si la
+  // source prevoit des valeurs differentes ; sinon une seule valeur suffit.
+  function read(row: SheetRow, week: number, metric: Metric, set: number | null = null, at: number | null = null): number {
+    if (metric === 'ok') return succeeded(row, week)
     if (metric === 'reel' || metric === 'rreps') {
       const block = row.cells[week]
       const actual = block && actualOf(block.id)
-      const done = metric === 'reel' ? actual?.kg : actual?.reps
+      const field = metric === 'reel' ? 'kg' : 'reps'
+      const one = set != null ? set - 1 : metric === 'reel' && at != null && varies(row, week, 'kg') ? at : null
+      const done = one != null ? (actual?.bySet?.[one]?.[field] ?? actual?.[field]) : actual?.[field]
       if (done != null) return done
       // Pas encore fait : on projette en supposant l'objectif atteint.
-      return read(row, week, metric === 'reel' ? 'kg' : 'reps')
+      return read(row, week, field, set, at)
+    }
+    if (metric !== 'sets') {
+      const one = set != null ? set - 1 : at != null && varies(row, week, metric) ? at : null
+      const own = one == null ? null : setValue(row, week, metric, one)
+      if (own != null) return own
     }
     const result = cell(row.key, week, metric)
     if (result.error) throw new FormulaError(`Dépend d'une cellule en erreur (L${row.line}, S${week + 1}).`)
@@ -132,7 +160,7 @@ export function createEvaluator(
             const [target, w] = locate(r, row, week)
             const metric = r.metric ?? field
             refs.push({ row: target.key, week: w, metric })
-            return read(target, w, metric)
+            return read(target, w, metric, r.set)
           },
           pr: () => {
             const pr = prOf(block.exercise_id)
@@ -171,27 +199,71 @@ export function createEvaluator(
     return block.weight
   }
 
-  function plannedSets(rowKey: string, week: number): PlannedSet[] {
-    const block = rows.get(rowKey)?.cells[week]
-    if (!block || block.no_sets_mode) return []
-    const count = cell(rowKey, week, 'sets').value ?? 0
-    const reps = cell(rowKey, week, 'reps').value
-    const kg = cell(rowKey, week, 'kg').value
+  const setCount = (row: SheetRow, week: number) => cell(row.key, week, 'sets').value ?? 0
+  const setCache = new Map<string, number | null>()
+
+  // Valeur prevue d'une seule serie. Une formule qui part de 100/90/90 donne
+  // ainsi 102,5/92,5/92,5 et non trois fois la plus lourde.
+  function setValue(row: SheetRow, week: number, field: 'kg' | 'reps', index: number): number | null {
+    const block = row.cells[week]
+    if (!block) return null
+    // Une serie de plus que la source : on prolonge la derniere.
+    const i = Math.min(index, Math.max(0, setCount(row, week) - 1))
+    const id = `${row.key}|${week}|${field}|${i}`
+    if (setCache.has(id)) return setCache.get(id)!
+    const whole = cell(row.key, week, field)
+    const formula = block.formulas?.[field]
+    let value: number | null
+    if (!formula) {
+      value = field === 'kg' ? storedLoad(block, i, whole.value) : (block.set_reps_overrides?.[i] ?? whole.value)
+    } else {
+      value = whole.value
+      if (!whole.error && !running.has(id)) {
+        running.add(id)
+        try {
+          const raw = getCompiled(formula)({
+            ref: (r) => {
+              const [target, w] = locate(r, row, week)
+              return read(target, w, r.metric ?? field, r.set, i)
+            },
+            pr: () => prOf(block.exercise_id) ?? 0,
+          })
+          if (Number.isFinite(raw)) value = field === 'kg' ? raw : Math.max(1, Math.round(raw))
+        } catch (e) {
+          if (!(e instanceof FormulaError)) throw e
+        } finally {
+          running.delete(id)
+        }
+      }
+    }
+    setCache.set(id, value)
+    return value
+  }
+
+  function storedLoad(block: SessionBlock, i: number, heaviest: number | null): number | null {
     const pr = prOf(block.exercise_id)
-    // Charge de base des series sans surcharge : celle du bloc, pas le maximum.
-    const base = block.formulas?.kg
-      ? kg
-      : block.weight_mode === 'pct_pr'
-        ? pr == null || block.weight_pct == null
-          ? kg
-          : (pr * block.weight_pct) / 100
-        : (block.weight ?? kg)
-    return Array.from({ length: count }, (_, i) => {
-      const own = block.formulas?.kg ? null : resolveOverride(block.set_overrides?.[i] ?? null, pr)
-      const value = own ?? base
+    const own = resolveOverride(block.set_overrides?.[i] ?? null, pr)
+    if (own != null) return own
+    // Series sans surcharge : la charge de base du bloc, pas le maximum.
+    if (block.weight_mode === 'pct_pr') return pr == null || block.weight_pct == null ? heaviest : (pr * block.weight_pct) / 100
+    return block.weight ?? heaviest
+  }
+
+  function varies(row: SheetRow, week: number, field: 'kg' | 'reps'): boolean {
+    const first = setValue(row, week, field, 0)
+    for (let i = setCount(row, week) - 1; i > 0; i--) if (setValue(row, week, field, i) !== first) return true
+    return false
+  }
+
+  function plannedSets(rowKey: string, week: number): PlannedSet[] {
+    const row = rows.get(rowKey)
+    const block = row?.cells[week]
+    if (!row || !block || block.no_sets_mode) return []
+    return Array.from({ length: setCount(row, week) }, (_, i) => {
+      const kg = setValue(row, week, 'kg', i)
       return {
-        reps: (block.formulas?.reps ? null : block.set_reps_overrides?.[i]) ?? reps,
-        kg: value == null ? null : round(value, 0.25),
+        reps: setValue(row, week, 'reps', i),
+        kg: kg == null ? null : round(kg, 0.25),
         intensity: block.set_intensity?.[i] ?? null,
       }
     })
