@@ -1,229 +1,214 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useAuth } from '../hooks/useAuth'
-import { usePrograms } from '../hooks/usePrograms'
-import { useProgramDetail } from '../hooks/useProgramDetail'
-import { useExercises } from '../hooks/useExercises'
-import { useLastPerformedSession } from '../hooks/useLastPerformedSession'
-import { useProfile } from '../hooks/useProfile'
-import Button from '../components/ui/Button'
-import Select from '../components/ui/Select'
-import Logo from '../components/ui/Logo'
-import WeekOverview from '../components/dashboard/WeekOverview'
-import MuscleVolumeCard from '../components/dashboard/MuscleVolumeCard'
-import { PixelUserIcon } from '../components/ui/icons'
-import { PERIODIZATION_LABELS } from '../types/program'
-
-const SELECTED_PROGRAM_KEY = 'musclorg_selected_program_id'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { CheckIcon } from '../components/icons'
+import { Button, Empty, GymLabel, Page, Plate, Segmented, Select } from '../components/ui'
+import { getActiveProgram, isDone, lastGym, nextPlace, rememberGym, setActiveProgram, type Place } from '../lib/current'
+import { fmt, fmtDate, plural } from '../lib/format'
+import { toGym } from '../lib/gyms'
+import { summarize } from '../sheet/summary'
+import { useSheet } from '../sheet/useSheet'
+import { useGyms, useLookup, usePrograms } from '../store/hooks'
+import { DAYS_OF_WEEK, type ProgramWithTree } from '../types/program'
+import { muscleLabel } from '../types/exercise'
 
 export default function HomePage() {
-  const { session, signOut } = useAuth()
-  const { profile } = useProfile()
-  const email = session?.user.email ?? ''
-  const displayName = profile?.display_name?.trim() || email.split('@')[0]
+  const programs = usePrograms()
+  const lookup = useLookup()
+  const [, refresh] = useState(0)
+  const program = getActiveProgram(programs)
 
-  const { programs, loading: programsLoading } = usePrograms()
+  if (!program || !program.phases.some((p) => p.weeks.some((w) => w.sessions.length))) {
+    return (
+      <Page title="Séance">
+        <Empty title="Rien de prévu pour l'instant">
+          <p>Monte un cycle dans le tableur : tes séances apparaîtront ici, prêtes à lancer.</p>
+          <Link to={program ? `/programs/${program.id}` : '/programs'}>
+            <Button variant="primary">{program ? 'Ouvrir le tableur' : 'Créer un programme'}</Button>
+          </Link>
+        </Empty>
+      </Page>
+    )
+  }
 
-  const [selectedProgramId, setSelectedProgramId] = useState<string | null>(() =>
-    localStorage.getItem(SELECTED_PROGRAM_KEY)
-  )
-  const selectedProgram =
-    programs.find((p) => p.id === selectedProgramId) ?? programs[0]
-
-  useEffect(() => {
-    if (selectedProgram) localStorage.setItem(SELECTED_PROGRAM_KEY, selectedProgram.id)
-  }, [selectedProgram?.id])
-
-  const { program, loading: programDetailLoading } = useProgramDetail(selectedProgram?.id)
-  const { exercises } = useExercises()
-  const exercisesById = new Map(exercises.map((e) => [e.id, e]))
-
-  // Toutes les semaines du programme, dans l'ordre (phase 1/semaine 1,
-  // phase 1/semaine 2, ..., phase 2/semaine 1, ...). Memorise pour ne
-  // pas changer de reference a chaque render (utilise dans un effect).
-  const allWeeks = useMemo(
-    () =>
-      program?.phases.flatMap((phase, phaseIndex) =>
-        phase.weeks.map((week) => ({ phase, phaseNumber: phaseIndex + 1, week }))
-      ) ?? [],
-    [program]
-  )
-
-  const allSessionIds = useMemo(
-    () => allWeeks.flatMap(({ week }) => week.sessions.map((s) => s.id)),
-    [allWeeks]
-  )
-  const { sessionId: lastSessionId, loading: lastSessionLoading } =
-    useLastPerformedSession(allSessionIds)
-
-  const [weekIndex, setWeekIndex] = useState(0)
-
-  // Repart de la premiere semaine quand on change de programme
-  useEffect(() => {
-    setWeekIndex(0)
-  }, [selectedProgram?.id])
-
-  // Une fois qu'on sait sur quelle seance des perfs ont ete loggees en
-  // dernier, on ouvre directement la semaine qui la contient plutot que
-  // de rester bloque sur la semaine 1.
-  useEffect(() => {
-    if (!lastSessionId || allWeeks.length === 0) return
-    const idx = allWeeks.findIndex(({ week }) => week.sessions.some((s) => s.id === lastSessionId))
-    if (idx !== -1) setWeekIndex(idx)
-  }, [lastSessionId, allWeeks])
-
-  const clampedIndex = Math.min(weekIndex, Math.max(allWeeks.length - 1, 0))
-  const current = allWeeks[clampedIndex]
-  const weekSessions = current?.week.sessions ?? []
-  const totalSets = weekSessions
-    .flatMap((s) => s.session_blocks)
-    .reduce((sum, b) => sum + b.sets, 0)
-
+  const { next, last } = nextPlace(program, lookup)
   return (
-    <div className="min-h-screen bg-[var(--bg)]">
-      <header className="border-b border-[var(--border)]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-          <Logo />
-          <div className="flex items-center gap-3">
-            <Link to="/profile">
-              <Button
-                variant="ghost"
-                className="p-2"
-                aria-label="Mon profil"
-                title="Mon profil"
-              >
-                <PixelUserIcon className="w-5 h-5" />
-              </Button>
-            </Link>
-            <Button variant="ghost" onClick={() => signOut()}>
-              Se deconnecter
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <div className="knurl-divider" />
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10">
-        <h2 className="text-2xl mb-1">Salut, {displayName}</h2>
-        <p className="text-[var(--text-muted)] mb-10">Voici un apercu de ta semaine.</p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <StatCard label="Series cette semaine" value={String(totalSets)} />
-          <StatCard label="Seances programmees" value={String(weekSessions.length)} />
-          <StatCard
-            label="Phase actuelle"
-            value={current ? PERIODIZATION_LABELS[current.phase.periodization_type] : '—'}
+    <Page
+      title="Séance"
+      actions={
+        programs.length > 1 && (
+          <Select
+            aria-label="Programme actif"
+            value={program.id}
+            onChange={(e) => {
+              setActiveProgram(e.target.value)
+              refresh((n) => n + 1)
+            }}
+            options={programs.map((p) => ({ value: p.id, label: p.name }))}
           />
-        </div>
-
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Link to="/exercises">
-            <Button variant="secondary">Gerer mes exercices</Button>
-          </Link>
-          <Link to="/programs">
-            <Button variant="secondary">Mes programmes</Button>
-          </Link>
-          <Link to="/history">
-            <Button variant="secondary">Historique</Button>
-          </Link>
-        </div>
-
-        {programs.length > 1 && (
-          <div className="mt-8 max-w-xs">
-            <Select
-              label="Programme affiche"
-              options={programs.map((p) => p.name)}
-              value={selectedProgram?.name ?? ''}
-              onChange={(e) => {
-                const p = programs.find((prog) => prog.name === e.target.value)
-                if (p) setSelectedProgramId(p.id)
-              }}
-            />
-          </div>
-        )}
-
-        {programsLoading || programDetailLoading || lastSessionLoading ? (
-          <p className="text-[var(--text-muted)] mt-12">Chargement...</p>
-        ) : !selectedProgram ? (
-          <section className="mt-12 border border-dashed border-[var(--border)] rounded-xl p-10 text-center">
-            <p className="text-[var(--text-muted)]">
-              Aucun programme pour l'instant.{' '}
-              <Link to="/programs" className="text-[var(--accent)] hover:text-[var(--accent-hover)]">
-                Cree ton premier programme
-              </Link>{' '}
-              pour voir tes seances de la semaine ici.
-            </p>
-          </section>
-        ) : allWeeks.length === 0 ? (
-          <section className="mt-12 border border-dashed border-[var(--border)] rounded-xl p-10 text-center">
-            <p className="text-[var(--text-muted)]">
-              "{selectedProgram.name}" n'a pas encore de semaines configurees.{' '}
-              <Link
-                to={`/programs/${selectedProgram.id}`}
-                className="text-[var(--accent)] hover:text-[var(--accent-hover)]"
-              >
-                Ouvre-le
-              </Link>{' '}
-              pour ajouter des phases, semaines et seances.
-            </p>
-          </section>
-        ) : (
-          <>
-            <div className="flex items-center justify-center gap-4 mt-12 mb-2">
-              <button
-                onClick={() => setWeekIndex((i) => Math.max(i - 1, 0))}
-                disabled={clampedIndex === 0}
-                className="text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-30 disabled:cursor-not-allowed px-2"
-                aria-label="Semaine precedente"
-              >
-                ◂
-              </button>
-              <div className="text-center">
-                <p className="text-sm text-[var(--text-muted)]">
-                  M{current.phaseNumber} — {current.phase.name}
-                </p>
-                <p className="font-medium">
-                  Semaine {current.week.week_number}
-                  {current.week.is_deload && (
-                    <span className="ml-2 text-xs text-[var(--pr)] bg-[var(--pr)]/10 rounded-full px-2 py-0.5">
-                      Deload
-                    </span>
-                  )}
-                </p>
-              </div>
-              <button
-                onClick={() => setWeekIndex((i) => Math.min(i + 1, allWeeks.length - 1))}
-                disabled={clampedIndex === allWeeks.length - 1}
-                className="text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-30 disabled:cursor-not-allowed px-2"
-                aria-label="Semaine suivante"
-              >
-                ▸
-              </button>
-            </div>
-
-            <WeekOverview
-              programName={selectedProgram.name}
-              programId={selectedProgram.id}
-              sessions={weekSessions}
-              exercisesById={exercisesById}
-            />
-
-            <div className="mt-6">
-              <MuscleVolumeCard sessions={weekSessions} exercisesById={exercisesById} />
-            </div>
-          </>
-        )}
-      </main>
-    </div>
+        )
+      }
+    >
+      {next ? (
+        <NextSession key={next.session.id} place={next} />
+      ) : (
+        <Empty title={`${last?.phase.name ?? program.name} est terminé`}>
+          <p>Toutes les séances sont faites. Prépare le cycle suivant : tu peux copier celui-ci en repartant de tes dernières perfs.</p>
+          <Link to={`/programs/${program.id}`}><Button variant="primary">Préparer la suite</Button></Link>
+        </Empty>
+      )}
+      {(next ?? last) && <WeekPanel program={program} place={(next ?? last)!} />}
+    </Page>
   )
 }
 
-function StatCard({ label, value }: { label: string; value: string }) {
+function NextSession({ place }: { place: Place }) {
+  const navigate = useNavigate()
+  const gyms = useGyms()
+  const { sheet, evaluator, lookup } = useSheet(place.phase)
+  const [gymId, setGymId] = useState<string>(() => gyms.find((g) => g.id === lastGym())?.id ?? gyms[0]?.id ?? '')
+  const started = lookup.logsBySession.get(place.session.id)?.length
+  const slot = sheet?.slots.find((s) => s.sessions[place.weekIndex]?.id === place.session.id)
+
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5">
-      <p className="text-[var(--text-muted)] text-sm mb-2">{label}</p>
-      <p className="font-mono-num text-3xl text-[var(--text)]">{value}</p>
+    <section className="flex flex-col gap-5 rounded-lg bg-panel p-5 md:p-7">
+      <div>
+        <p className="text-dim">
+          {place.phase.name}, semaine {place.weekIndex + 1}
+          {place.week.is_deload && ' (décharge)'}
+          {place.session.day_of_week && ` · ${DAYS_OF_WEEK[place.session.day_of_week - 1]}`}
+        </p>
+        <h2 className="wide mt-1 text-3xl font-extrabold md:text-4xl">{place.session.name}</h2>
+      </div>
+
+      {gyms.length > 0 && (
+        <Segmented
+          label="Salle du jour"
+          value={gymId}
+          onChange={(id) => {
+            setGymId(id)
+            rememberGym(id)
+          }}
+          options={gyms.map((g) => ({ value: g.id, label: <GymLabel gym={g} /> }))}
+        />
+      )}
+
+      <ol className="flex flex-col divide-y divide-line">
+        {slot?.rows.map((row) => {
+          const block = row.cells[place.weekIndex]
+          if (!block) return null
+          const exercise = lookup.exercises.get(block.exercise_id)
+          const variant = lookup.variantOf(block.exercise_id, gymId)
+          const sets = evaluator!.plannedSets(row.key, place.weekIndex)
+          return (
+            <li key={row.key} className="flex items-baseline justify-between gap-4 py-2.5">
+              <span className="min-w-0">
+                <span className="block truncate">{variant?.name || exercise?.name || 'Exercice'}</span>
+                {variant?.name && <span className="block truncate text-[13px] text-dim">à la place de {exercise?.name}</span>}
+              </span>
+              <span className="shrink-0 font-semibold">
+                {block.no_sets_mode
+                  ? `${block.duration_minutes ?? '?'} min`
+                  : summarize(sets.map((s) => ({ reps: s.reps, kg: toGym(s.kg, variant) })))}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+
+      <Button
+        variant="primary"
+        size="lg"
+        onClick={() => {
+          rememberGym(gymId || null)
+          navigate(`/train/${place.session.id}`)
+        }}
+      >
+        {started ? 'Reprendre la séance' : 'Commencer la séance'}
+      </Button>
+      {gyms.length === 0 && (
+        <p className="text-sm text-dim">
+          Tu alternes entre plusieurs salles ?{' '}
+          <Link to="/exercises?vue=salles" className="text-link underline">Ajoute-les</Link> pour convertir les charges.
+        </p>
+      )}
+    </section>
+  )
+}
+
+function WeekPanel({ program, place }: { program: ProgramWithTree; place: Place }) {
+  const { sheet, evaluator, lookup } = useSheet(place.phase)
+  const gyms = useGyms()
+
+  const volume = useMemo(() => {
+    const total = new Map<string, { planned: number; done: number }>()
+    if (!sheet || !evaluator) return []
+    for (const row of sheet.rows) {
+      const block = row.cells[place.weekIndex]
+      const exercise = block && lookup.exercises.get(block.exercise_id)
+      if (!block || !exercise?.counts_in_volume || block.no_sets_mode) continue
+      const planned = evaluator.cell(row.key, place.weekIndex, 'sets').value ?? 0
+      const done = lookup.doneByBlock.get(block.id)?.length ?? 0
+      const add = (group: string, factor: number) => {
+        const t = total.get(group) ?? { planned: 0, done: 0 }
+        total.set(group, { planned: t.planned + planned * factor, done: t.done + done * factor })
+      }
+      if (exercise.primary_muscle_group) add(exercise.primary_muscle_group, 1)
+      for (const g of exercise.secondary_muscle_groups) add(g, 0.5)
+    }
+    return [...total].sort((a, b) => b[1].planned - a[1].planned)
+  }, [sheet, evaluator, lookup, place.weekIndex])
+
+  const max = Math.max(1, ...volume.map(([, v]) => Math.max(v.planned, v.done)))
+  const sessions = place.week.sessions
+
+  return (
+    <div className="grid gap-6 md:grid-cols-2">
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-lg">Semaine {place.weekIndex + 1} sur {place.phase.weeks.length}</h2>
+          <Link to={`/programs/${program.id}?cycle=${place.phase.id}`} className="text-sm text-link underline">Voir le tableur</Link>
+        </div>
+        <ul className="flex flex-col divide-y divide-line">
+          {sessions.map((s) => {
+            const log = lookup.logsBySession.get(s.id)?.[0]
+            const done = isDone(s, lookup)
+            const gym = gyms.find((g) => g.id === log?.gym_id)
+            return (
+              <li key={s.id}>
+                <Link to={`/train/${s.id}${done && log ? `?date=${log.performed_on}` : ''}`} className="flex min-h-13 items-center gap-3 hover:text-link">
+                  <span className={`grid size-6 place-items-center rounded-full border ${done ? 'border-good text-good' : 'border-line text-transparent'}`}>
+                    <CheckIcon size={14} />
+                  </span>
+                  <span className="flex-1 truncate">{s.name}</span>
+                  <span className="flex items-center gap-2 text-sm text-dim">
+                    {done && log
+                      ? <>{gym && <Plate color={gym.color} size={12} />}{fmtDate(log.performed_on)}</>
+                      : s.day_of_week ? DAYS_OF_WEEK[s.day_of_week - 1] : plural(s.session_blocks.length, 'exo')}
+                  </span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+
+      {volume.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg">Séries par muscle cette semaine</h2>
+          <ul className="flex flex-col gap-2">
+            {volume.map(([group, v]) => (
+              <li key={group} className="grid grid-cols-[7.5rem_1fr_4rem] items-center gap-3 text-sm">
+                <span className="truncate">{muscleLabel(group)}</span>
+                <span className="relative h-2.5 rounded-r-sm bg-raised" style={{ width: `${(Math.max(v.planned, v.done) / max) * 100}%` }}>
+                  <span className="absolute inset-y-0 left-0 rounded-r-sm bg-good" style={{ width: `${(v.done / Math.max(v.planned, v.done, 0.5)) * 100}%` }} />
+                </span>
+                <span className="text-right text-dim"><span className="text-ink">{fmt(v.done)}</span> / {fmt(v.planned)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-[13px] text-dim">Séries faites sur séries prévues. Un muscle secondaire compte pour une demi-série.</p>
+        </section>
+      )}
     </div>
   )
 }

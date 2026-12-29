@@ -5,9 +5,9 @@ export const EXPERIENCE_LEVELS = ['debutant', 'intermediaire', 'avance'] as cons
 export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number]
 
 export const EXPERIENCE_LABELS: Record<ExperienceLevel, string> = {
-  debutant: 'Debutant',
-  intermediaire: 'Intermediaire',
-  avance: 'Avance',
+  debutant: 'Débutant',
+  intermediaire: 'Intermédiaire',
+  avance: 'Avancé',
 }
 
 export const GOALS = [
@@ -34,6 +34,15 @@ export const SPORTS = [
   'Escalade',
   'Autre',
 ] as const
+
+// Valeurs enregistrees sans accents par la v1 : on ne corrige que l'affichage.
+const ACCENTS: Record<string, string> = {
+  'Sante generale': 'Santé générale',
+  'Esthetique / Bodybuilding': 'Esthétique / Bodybuilding',
+  Halterophilie: 'Haltérophilie',
+  'Course a pied': 'Course à pied',
+}
+export const accented = (value: string) => ACCENTS[value] ?? value
 
 export interface Profile {
   id: string

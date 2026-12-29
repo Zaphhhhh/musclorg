@@ -1,124 +1,109 @@
 # MusclOrg
 
-MusclOrg is a strength-training programming and tracking app. It lets you build structured, periodized training programs (blocks-of-exercises style), follow them through a guided workout mode, log your real performance, and see your progress over time per exercise.
+App de musculation bâtie autour d'un tableur : tu prévois tes cycles semaine par semaine, tu saisis ce que tu fais vraiment en mode entraînement, et les deux se lisent côte à côte.
 
-It was built to solve a specific gap: most fitness apps are either rigid templates or plain logbooks. MusclOrg is meant to sit in between — a **programming tool** (build your own periodization, mesocycles, weeks, sessions, exercise blocks with real set strategies) **and** a **training companion** (guided workout mode, rest timer, performance logging, history charts).
+## Ce qu'elle fait
 
-## Core concepts
+- **Tableur** : une ligne par exercice, une colonne par semaine, avec séries, reps, charge prévue et perf réelle.
+- **Formules** : une cellule peut dépendre d'une autre (`+2,5`, `=réel+2,5`, `=L3*90%`).
+- **Salles et équivalences** : un exercice peut avoir une autre charge, un autre pas ou un autre nom dans chaque salle.
+- **Mode entraînement** : une série à la fois, chrono de repos, changement de salle en cours de séance, saisie possible sans réseau.
+- **Progrès** : charge max, 1RM estimé et volume par exercice, prévu contre réel sur un cycle, séries par muscle, journal des séances.
+- **Cycles** : durée, décharges, copie d'un cycle en repartant des dernières charges atteintes.
 
-The data model mirrors how a program is actually structured:
+## Formules
 
-```
-Program
- └─ Phase (mesocycle, e.g. "Block 1 — Strength")
-     └─ Week (microcycle, can be marked as a deload)
-         └─ Session (a single workout, e.g. "Push Day", optionally tied to a day of the week)
-             └─ Session Block (one exercise instance within that session)
-```
-
-A **Session Block** is deliberately decoupled from the **Exercise** it references. An exercise (e.g. "Bench Press") is just a catalog entry — a movement, a muscle group, an optional personal record. How it's actually executed (sets, reps, weight, rest, set strategy) lives entirely on the block, so the same exercise can be programmed completely differently from one session to the next.
-
-### Weight resolution
-A block's working weight can be either:
-- **Fixed** — a plain kg value, or
-- **% of PR** — a percentage of the exercise's recorded personal record (weight + reps), computed automatically.
-
-Either mode can also be overridden **per individual set** (fixed or %PR), for cases like a top set followed by manually-tuned back-off sets.
-
-### Set strategies
-Each block has a set strategy that actually drives the generated set-by-set breakdown (reps/weight per set), not just a label:
-
-`straight` · `pyramid up/down` · `back-off` · `drop set` · `rest-pause` · `cluster` · `AMRAP last set` · `myo-reps`
-
-Each strategy has its own editable parameters (e.g. number of top sets, back-off %, drop count, mini-set count) and the resulting sets are computed live by a pure function (`lib/computeSets.ts`) — no strategy logic lives in the UI components.
-
-## Features
-
-- **Auth** — Supabase email/password auth.
-- **Exercise library** — per-user exercises with multiple muscle groups, optional warm-up flag, optional PR (weight + reps), optional "suggested" defaults (kept clearly separate from actual block configuration).
-- **Program builder** — drag-and-drop board (dnd-kit): drag exercises from a library panel onto sessions to create blocks, reorder blocks within a session, phases/weeks/sessions collapsible for screen space.
-- **Copy/paste** — duplicate a whole mesocycle into another program, a session into another week, or a single block into another session.
-- **Home dashboard** — current week's sessions at a glance, week navigator (auto-opens the week you last logged performance on), quick stats.
-- **Guided training mode** (`/train/:sessionId`) — one set at a time, shows the current set, a preview of the next one, remaining sets/exercises count, a rest timer that keeps counting (and turns red) past the planned rest instead of stopping, and an end-of-session summary of any reps/weight that deviated from plan with a shortcut back to the program editor.
-- **Workout view** (`/workout/:sessionId`) — read/log view of a session: planned vs. actual side by side, per set.
-- **History / progress** (`/history`) — per-exercise progress chart, switchable between "weight only" and "weight × reps (volume)", every logged set plotted individually (not averaged/collapsed per day).
-- **Profile** — height, weight, wingspan, sex, age, sports practiced, training start month/year, goal, experience level.
-- Retro 16-bit visual theme (pixel fonts, hard corners, pixel-art button bevels) — purely cosmetic, layered on top of the above via CSS custom properties and a couple of shared UI components.
-
-## Tech stack
-
-**Frontend**
-- [React](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/), built with [Vite](https://vite.dev/)
-- [Tailwind CSS v4](https://tailwindcss.com/) (via `@tailwindcss/vite`, no separate PostCSS config)
-- [react-router-dom](https://reactrouter.com/) for routing
-- [dnd-kit](https://dndkit.com/) (`core` + `sortable`) for the drag-and-drop program board
-- [Recharts](https://recharts.org/) for the progress charts
-
-**Backend**
-- [Supabase](https://supabase.com/) — Postgres database, auth, and auto-generated REST API (PostgREST) via `@supabase/supabase-js`. No custom backend server; the frontend talks to Supabase directly, with all access control enforced by Postgres Row Level Security.
-
-**Hosting**
-- [Vercel](https://vercel.com/) — auto-deploys on push to `main`.
-
-## Database
-
-All tables live in the `public` schema and are protected by Row Level Security — a user can only see/modify their own data (and, in future, data explicitly shared with them via `friendships`).
-
-| Table | Purpose |
+| Écriture | Effet |
 |---|---|
-| `profiles` | Extends `auth.users`. Pseudo, body stats, sports, goal, experience level. Auto-created via trigger on signup. |
-| `exercises` | The user's exercise catalog. Muscle groups (array), optional PR (weight + reps), optional suggested defaults, optional warm-up config. |
-| `programs` | Top-level container. Has a `locked_by`/`locked_at` pair reserved for future collaborative editing. |
-| `phases` | Mesocycles within a program. Periodization type (`linear`/`oscillating`/`flat`/`custom`), order. |
-| `weeks` | Microcycles within a phase. Week number, deload flag. |
-| `sessions` | A single workout within a week. Name, day of week, order. |
-| `session_blocks` | One exercise instance within a session: sets/reps, weight (fixed or %PR + per-set overrides), rest, set strategy + its config (jsonb), superset grouping. |
-| `friendships` | Scaffolding for future sharing (read/write permission between users). Not yet exposed in the UI. |
-| `workout_logs` | One row per session actually performed on a given date. |
-| `set_logs` | Real reps/weight/completion logged per set, tied to a `workout_log` and the planned `session_block`. This is what powers the history charts. |
+| `80` | Valeur fixe |
+| `100/90/90` | Une valeur par série |
+| `+2,5`, `+5%`, `x0,9` | À partir de la semaine précédente |
+| `=réel+2,5` | À partir de ce qui a été fait |
+| `=SI(rreps>=prec.reps; réel+2,5; réel)` | Augmente seulement si toutes les reps sont passées |
+| `=L3*90%` | Ligne 3, même semaine |
+| `=S1*1,1`, `=L3S1` | Semaine 1, ou ligne 3 en semaine 1 |
+| `=dern*85%` | Dernière fois que l'exercice apparaît plus haut ou avant |
+| `=PR*80%` | Record de l'exercice |
 
-Key design decisions worth knowing if you're extending the schema:
-- `get_program_access(program_id, user_id)` is a `SECURITY DEFINER` function (with `SET row_security = off` to avoid RLS self-recursion) used by the SELECT/UPDATE policies on `programs`/`phases`/`weeks`/`sessions`/`session_blocks` — it returns `'owner'`, `'read'`, `'write'`, or `null`.
-- The `programs` SELECT policy short-circuits on `owner_id = auth.uid()` before calling that function, specifically to avoid an RLS recursion issue that shows up on `INSERT ... RETURNING` (the insert's own `RETURNING` clause re-triggers the SELECT policy on the just-inserted row).
-- Migrations are plain `.sql` files (no migration tool/CLI) — see below.
+Fonctions : `SI`, `MIN`, `MAX`, `MOYENNE`, `ARRONDI`. Autres grandeurs d'une cellule : `.kg`, `.reps`, `.series`, `.reel`, `.rreps`.
 
-## Project structure
+`prec` et `réel` sautent les semaines de décharge. Tant qu'une séance n'est pas faite, `réel` suppose l'objectif atteint.
+
+## Équivalences entre salles
+
+Le programme est écrit dans une seule unité, les « charges du programme ». Pour chaque salle :
 
 ```
-src/
-├── components/
-│   ├── dashboard/       # Home page widgets (week overview, set tables)
-│   ├── exercices/       # Exercise form/card
-│   ├── programs/        # Program board: phases, weeks, sessions, blocks, drag-and-drop, copy pickers
-│   └── ui/               # Shared primitives: Button, Input, Select, ChipMultiSelect, icons
-├── hooks/                # One hook per data concern (usePrograms, useProgramDetail, useWorkoutLog, useExerciseHistory, ...)
-├── lib/
-│   ├── computeSets.ts    # Pure function: block config → list of {reps, weight} per set
-│   └── supabase.ts       # Supabase client
-├── pages/                # One component per route
-└── types/                # Shared TypeScript types, one file per domain concept
+charge en salle = charge du programme × ratio + décalage, arrondie au pas de la salle
 ```
 
-`lib/computeSets.ts` is intentionally the only place that knows how to turn a set strategy + config into an actual list of sets — every screen that needs "what should this set look like" (the program editor, the read-only workout view, the guided training mode) goes through it, so the three stay consistent by construction.
+Une séance faite ailleurs est ramenée aux charges du programme avant d'alimenter les formules et les graphiques. Si la charge prévue en salle a été tenue, l'objectif exact est repris : l'arrondi ne fait pas dériver la progression.
 
-## Running locally
+## Lancer en local
 
 ```bash
 npm install
 npm run dev
 ```
 
-You need a `.env` file at the project root (not committed) with:
+Il faut un fichier `.env` à la racine (non commité) :
 
 ```
 VITE_SUPABASE_URL=https://xxxx.supabase.co
 VITE_SUPABASE_ANON_KEY=xxxxx
 ```
 
-### Database setup
+Pour essayer sans toucher à la vraie base :
 
-There's no migration runner — SQL files are meant to be pasted into the Supabase SQL editor, in roughly chronological order (the base schema first, then each feature migration). If you're setting up a fresh Supabase project, you'll need the base schema plus every `migration_*.sql` that was generated while building this out (set strategies, PR tracking, muscle group arrays, weight modes, workout logs, extended profile fields, etc.).
+```bash
+npm run dev:local
+```
 
-## Deployment
+Cette commande lance l'app avec un Postgres en mémoire (PGlite) rempli de données d'exemple. Tout est perdu à l'arrêt. Le compte de test est dans `dev/seed_v1.sql`.
 
-Connected to Vercel; every push to `main` triggers a build (`tsc -b && vite build`) and deploy. Environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) are set in the Vercel project settings, mirroring the local `.env`.
+| Commande | Rôle |
+|---|---|
+| `npm test` | Moteur de formules et migration |
+| `npm run lint` | ESLint |
+| `npm run build` | Types puis build de production |
+
+`dev/schema_v1.sql` est reconstitué à partir des types de la v1. Ce n'est pas un export de la base de production.
+
+## Déploiement
+
+Vercel déploie à chaque push sur `main`. Les variables `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` sont dans les réglages du projet Vercel.
+
+Pour passer de la v1 à la v2, dans cet ordre :
+
+1. Coller `supabase/migration_v2.sql` dans l'éditeur SQL de Supabase et l'exécuter.
+2. Pousser sur `main`.
+
+La migration ne fait qu'ajouter des tables et des colonnes. La v1 continue de marcher dessus et le script peut être relancé. Dans l'autre sens, la v2 affiche un écran qui demande la migration.
+
+## Base de données
+
+```
+programs > phases (cycles) > weeks > sessions > session_blocks
+                                         |            |
+                                   workout_logs > set_logs
+exercises > exercise_variants < gyms
+```
+
+- `sessions.slot_key` et `session_blocks.row_key` relient la même séance et la même ligne d'une semaine à l'autre.
+- `session_blocks.formulas` garde le texte des formules, avec des références de lignes stables.
+- `set_logs.planned_*` fige l'objectif au moment de la séance : modifier le programme ensuite ne réécrit pas l'historique.
+
+Toutes les tables sont protégées par Row Level Security.
+
+## Organisation du code
+
+```
+src/
+  sheet/       moteur de formules et tableur
+  store/       données en mémoire, file d'envoi hors ligne, actions
+  lib/         salles, historique, formats
+  pages/       une page par route
+  components/  briques d'interface
+dev/           base locale et tests de la migration
+supabase/      SQL à coller dans Supabase
+```
