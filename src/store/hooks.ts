@@ -74,6 +74,7 @@ export interface Lookup {
   doneByBlock: Map<string, SetLog[]> // series validees de la derniere seance
   actuals: Map<string, Actual>
   exerciseOf: Map<string, string> // bloc -> exercice
+  rowOf: Map<string, string> // bloc -> ligne du tableur
   variantOf(exerciseId: string, gymId: string | null | undefined): ExerciseVariant | null
 }
 
@@ -90,6 +91,7 @@ export const selectLookup = derive(
       (l) => l.session_id
     )
     const exerciseOf = new Map(t.session_blocks.map((b) => [b.id, b.exercise_id]))
+    const rowOf = new Map(t.session_blocks.map((b) => [b.id, b.row_key]))
 
     const doneByBlock = new Map<string, SetLog[]>()
     const actuals = new Map<string, Actual>()
@@ -107,6 +109,10 @@ export const selectLookup = derive(
             kg: weights.length ? Math.max(...weights) : null,
             reps: reps.length ? Math.min(...reps) : null,
             sets: sets.length,
+            bySet: sets.reduce<NonNullable<Actual['bySet']>>((all, s) => {
+              all[s.set_index] = { kg: logRefWeight(s, variant), reps: s.actual_reps }
+              return all
+            }, []),
           })
         }
       }
@@ -114,7 +120,7 @@ export const selectLookup = derive(
 
     return {
       exercises: new Map(t.exercises.map((e) => [e.id, e])),
-      variants, logs, setsByLog, logsBySession, doneByBlock, actuals, exerciseOf, variantOf,
+      variants, logs, setsByLog, logsBySession, doneByBlock, actuals, exerciseOf, rowOf, variantOf,
     }
   }
 )

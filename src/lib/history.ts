@@ -50,6 +50,42 @@ export function mondayOf(iso: string): string {
   return toISO(d)
 }
 
+export interface RecentOuting {
+  key: string
+  date: string
+  gymId: string | null
+  sessionId: string
+  sets: SetLog[]
+}
+
+// Ce qui a ete fait sur un exercice avant cette date, sur les `weeks` dernieres
+// semaines ou il apparait (plus la semaine en cours). Les semaines sans cet exercice ne comptent pas :
+// au retour de vacances on retrouve bien ses deux dernieres semaines d'entrainement.
+export function recentOutings(block: { id: string; exercise_id: string; row_key: string }, date: string, lookup: Lookup, weeks = 2): RecentOuting[] {
+  const all: RecentOuting[] = []
+  for (const log of lookup.logs.values()) {
+    if (log.performed_on >= date) continue
+    const byBlock = new Map<string, SetLog[]>()
+    for (const s of lookup.setsByLog.get(log.id) ?? []) {
+      if (!s.completed || lookup.exerciseOf.get(s.session_block_id) !== block.exercise_id) continue
+      byBlock.set(s.session_block_id, [...(byBlock.get(s.session_block_id) ?? []), s])
+    }
+    // Exercice present deux fois dans la seance (lourd puis leger) : on
+    // compare a la meme ligne si elle a ete faite.
+    const same = [...byBlock].filter(([id]) => lookup.rowOf.get(id) === block.row_key)
+    for (const [id, sets] of same.length ? same : byBlock) {
+      all.push({
+        key: `${log.id}:${id}`, date: log.performed_on, gymId: log.gym_id, sessionId: log.session_id,
+        sets: sets.sort((a, b) => a.set_index - b.set_index),
+      })
+    }
+  }
+  all.sort((a, b) => b.date.localeCompare(a.date))
+  const thisWeek = mondayOf(date)
+  const kept = [...new Set(all.map((o) => mondayOf(o.date)))].filter((w) => w !== thisWeek).slice(0, weeks)
+  return all.filter((o) => mondayOf(o.date) === thisWeek || kept.includes(mondayOf(o.date)))
+}
+
 // Series validees par semaine calendaire, semaines vides comprises.
 export function weeklySets(lookup: Lookup, group: string, weeks: number, today: string): { week: string; sets: number }[] {
   const start = fromISO(mondayOf(today))
