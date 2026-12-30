@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { ExercisePicker } from '../components/ExercisePicker'
+import { BackIcon, ForwardIcon } from '../components/icons'
 import { Button, Checkbox, Input, Modal, NumberField, Segmented, Select, ask } from '../components/ui'
 import { plural } from '../lib/format'
 import { optionsOf } from '../lib/options'
 import {
-  addSlot, addWeek, deleteCell, deleteRow, deleteSlot, deleteWeek, duplicateSlot, moveRow, moveSlot, replaceExercise,
-  setDeload, updateBlock, updateRow, updateSlot,
+  addSlot, addWeek, deleteCell, deleteRow, deleteSlot, deleteWeek, duplicateSlot, moveRow, moveSlot, moveWeek,
+  replaceExercise, setDeload, updateBlock, updateRow, updateSlot,
 } from '../store/actions'
 import { useLookup } from '../store/hooks'
 import { DAYS_OF_WEEK, type SessionBlock } from '../types/program'
@@ -124,7 +125,9 @@ export function SlotForm({ sheet, slot, onClose }: { sheet: Sheet; slot: SheetSl
   )
 }
 
-export function WeekMenu({ sheet, week, onClose }: { sheet: Sheet; week: number; onClose: () => void }) {
+export function WeekMenu({ sheet, week, onMove, onClose }: {
+  sheet: Sheet; week: number; onMove: (to: number) => void; onClose: () => void
+}) {
   const doneCount = useDoneCount()
   if (week < 0) {
     return (
@@ -139,8 +142,22 @@ export function WeekMenu({ sheet, week, onClose }: { sheet: Sheet; week: number;
     )
   }
   const { is_deload } = sheet.weeks[week]
+  // La fenetre reste ouverte sur la semaine deplacee, pour l'emmener plus loin.
+  const move = (to: number) => {
+    moveWeek(sheet, week, to)
+    onMove(to)
+  }
   return (
-    <Modal title={`Semaine ${week + 1}`} onClose={onClose}>
+    <Modal title={`Semaine ${week + 1} sur ${sheet.weeks.length}`} onClose={onClose}>
+      {sheet.weeks.length > 1 && (
+        <div className="mb-2">
+          <div className="grid grid-cols-2 gap-2">
+            <Button disabled={week === 0} onClick={() => move(week - 1)}><BackIcon size={18} /> Vers la gauche</Button>
+            <Button disabled={week === sheet.weeks.length - 1} onClick={() => move(week + 1)}>Vers la droite <ForwardIcon size={18} /></Button>
+          </div>
+          <p className="mt-2 text-[13px] leading-relaxed text-dim">Ses séances et ses perfs la suivent. Les formules comme +2,5 partent de la nouvelle semaine précédente.</p>
+        </div>
+      )}
       <Item onClick={() => { setDeload(sheet.weeks[week], !is_deload); onClose() }}>
         <span>
           {is_deload ? 'Repasser en semaine normale' : 'Marquer comme décharge'}

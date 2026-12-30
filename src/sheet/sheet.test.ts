@@ -6,6 +6,7 @@ import { compile, dropWeek, toDisplay } from './formula'
 import { buildSheet } from './model'
 import { doublePatches, patchedPhase, ruleFormula, rulePatches, type Rule } from './progression'
 import { logRefWeight, toGym, toRef } from '../lib/gyms'
+import { moveWeekPatches, weekNumbers } from './weeks'
 import { reliefPatches, type Relief } from './relief'
 import type { Exercise } from '../types/exercise'
 
@@ -112,6 +113,86 @@ describe('relations entre lignes', () => {
   })
   it('suppression d\'une semaine', () => {
     expect(dropWeek('=S1+S3-S2.reps+S10L{ab}', 2)).toBe('=S1+S2-S0.reps+S9L{ab}')
+  })
+})
+
+describe('deplacement d\'une semaine', () => {
+  // Charges de la premiere ligne apres le deplacement, dans le nouvel ordre.
+  function move(grid: (Input | null)[][], from: number, to: number, opts: Parameters<typeof setup>[1] = {}) {
+    const { sheet } = setup(grid, opts)
+    const evaluate = (s: typeof sheet) => createEvaluator(s, (id) => opts.actual?.[id] ?? null, () => opts.pr ?? null)
+    const patches = moveWeekPatches(sheet, from - 1, to - 1, evaluate)
+    const weeks = [...sheet.weeks]
+    weeks.splice(to - 1, 0, ...weeks.splice(from - 1, 1))
+    const next = buildSheet({
+      ...sheet.phase,
+      weeks: weeks.map((w) => ({ ...w, sessions: w.sessions.map((s) => ({ ...s, session_blocks: s.session_blocks.map((b) => ({ ...b, ...patches.get(b.id) })) })) })),
+    })
+    const ev = evaluate(next)
+    return {
+      patches, ev,
+      kg: (r = 0) => weeks.map((_, w) => ev.cell(`row-${r}`, w, 'kg').value),
+      source: (w: number, r = 0) => cellSource(next, next.rows[r].cells[w - 1]!, 'kg'),
+    }
+  }
+  const linear = [[{ kg: '80' }, { kg: '+2,5' }, { kg: '+2,5' }, { kg: '=prec*80%' }]]
+
+  it('avance une decharge sans casser la progression', () => {
+    const { kg, patches } = move(linear, 4, 3, { deload: [4] })
+    expect(kg()).toEqual([80, 82.5, 66, 85])
+    expect(patches.size).toBe(0)
+  })
+  it('fige seulement la cellule qui n\'a plus de semaine precedente', () => {
+    const { kg, source, patches } = move(linear, 3, 1)
+    expect(kg()).toEqual([85, 80, 82.5, 66])
+    expect(source(1)).toBe('85')
+    expect(patches.size).toBe(1)
+  })
+  it('deplace la premiere semaine vers la droite', () => {
+    expect(move(linear, 1, 2).kg()).toEqual([82.5, 80, 82.5, 66])
+  })
+  it('les semaines citees par leur numero suivent', () => {
+    const { source, kg } = move([[{ kg: '100' }, { kg: '110' }, { kg: '=S1+S2-S-1' }, { kg: '=S3+1' }]], 1, 2)
+    expect(source(3)).toBe('=S2+S1-S-1')
+    expect(source(4)).toBe('=S3+1')
+    expect(kg()).toEqual([110, 100, 110, 111])
+  })
+  it('garde des charges differentes par serie', () => {
+    const { ev, source } = move([[{ kg: '100/90/90' }, { kg: '+2,5' }]], 2, 1)
+    expect(source(1)).toBe('102,5/92,5/92,5')
+    expect(ev.plannedSets('row-0', 0).map((s) => s.kg)).toEqual([102.5, 92.5, 92.5])
+  })
+  it('une ligne qui depend de la cellule figee garde sa formule', () => {
+    const { source, kg } = move([[{ kg: '=L2*50%' }, { kg: '=L2*50%' }], [{ kg: '100' }, { kg: '+10' }]], 2, 1)
+    expect(source(1)).toBe('=L2*50%')
+    expect(kg()).toEqual([55, 50])
+  })
+  it('les perfs suivent leur semaine', () => {
+    const actual = { 'b0-1': { kg: 90, reps: 8, sets: 3 } }
+    expect(move([[{ kg: '80' }, { kg: '85' }, { kg: '=réel+2,5' }]], 2, 1, { actual }).kg()).toEqual([85, 80, 82.5])
+    expect(move([[{ kg: '80' }, { kg: '85' }, { kg: '=réel+2,5' }]], 1, 3, { actual }).kg()).toEqual([85, 92.5, 80])
+  })
+  it('laisse les erreurs deja presentes et les cellules vides', () => {
+    const { source, kg } = move([[null, { kg: '+2,5' }, { kg: '80' }]], 2, 1)
+    expect(source(1)).toBe('+2,5'.replace('+', '=prec+'))
+    expect(kg()).toEqual([null, null, 80])
+  })
+  it('ne passe jamais par deux semaines de meme numero', () => {
+    for (const numbers of [[1, 2, 3, 4, 5], [1, 3, 4, 8, 9]]) {
+      for (let from = 0; from < 5; from++) for (let to = 0; to < 5; to++) {
+        if (from === to) continue
+        const weeks = numbers.map((n, i) => ({ id: `w${i}`, week_number: n }))
+        const now = new Map(weeks.map((w) => [w.id, w.week_number]))
+        for (const [id, n] of weekNumbers(weeks, from, to)) {
+          now.set(id, n)
+          expect(new Set(now.values()).size).toBe(5)
+        }
+        const expected = weeks.map((w) => w.id)
+        expected.splice(to, 0, ...expected.splice(from, 1))
+        expect([...now].sort((a, b) => a[1] - b[1]).map(([id]) => id)).toEqual(expected)
+        expect([...now.values()].sort((a, b) => a - b)).toEqual(numbers)
+      }
+    }
   })
 })
 

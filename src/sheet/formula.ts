@@ -312,9 +312,12 @@ export const toDisplay = (stored: string, lineOfKey: (key: string) => number | u
 export const remapRows = (stored: string, map: Map<string, string>) =>
   stored.replace(KEY_REF, (whole, key: string) => (map.has(key) ? `L{${map.get(key)}}` : whole))
 
-// Suppression de la semaine n : les semaines suivantes reculent d'un cran.
-export const dropWeek = (stored: string, n: number) =>
+// Renumerote les semaines absolues (S3). prec et S-2 dependent de la place de la cellule.
+export const remapWeeks = (stored: string, to: (week: number) => number) =>
   stored.replace(/(?<![a-z])S(\d+)(?![\d(])/gi, (whole, w: string) => {
     const k = Number(w)
-    return k > n ? `S${k - 1}` : k === n ? 'S0' : whole
+    return to(k) === k ? whole : `S${to(k)}`
   })
+
+// Suppression de la semaine n : les semaines suivantes reculent d'un cran.
+export const dropWeek = (stored: string, n: number) => remapWeeks(stored, (k) => (k > n ? k - 1 : k === n ? 0 : k))
