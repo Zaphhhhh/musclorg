@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { COMMON_EXERCISES } from '../lib/commonExercises'
 import { norm } from '../lib/format'
 import { createExercise } from '../store/actions'
 import { useTables } from '../store/hooks'
-import { muscleLabel, type Exercise, type MuscleGroup } from '../types/exercise'
-import { Modal } from './ui'
+import { MUSCLE_GROUPS, muscleLabel, type Exercise, type MuscleGroup } from '../types/exercise'
+import { PlusIcon } from './icons'
+import { Button, Input, Modal, Select } from './ui'
 
 // `near` : muscle a proposer en premier, quand on cherche un remplacant.
 export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
@@ -12,6 +13,7 @@ export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
 }) {
   const { exercises } = useTables()
   const [query, setQuery] = useState('')
+  const [creating, setCreating] = useState(false)
 
   const { groups, exact } = useMemo(() => {
     const words = norm(query).split(/\s+/).filter(Boolean)
@@ -40,6 +42,14 @@ export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
   }
   const item = 'flex min-h-12 w-full items-center justify-between gap-3 rounded-md px-3 text-left hover:bg-raised'
 
+  if (creating) {
+    return (
+      <CreateForm
+        initialName={exact ? '' : query.trim()} near={near} onClose={onClose} onBack={() => setCreating(false)}
+        onCreate={(name, group) => pick(createExercise(name, group))}
+      />
+    )
+  }
   return (
     <Modal title={title} onClose={onClose}>
       <input
@@ -51,11 +61,11 @@ export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
         onChange={(e) => setQuery(e.target.value)}
       />
       <div className="mt-3 flex min-h-64 flex-col">
-        {query.trim() && !exact && (
-          <button type="button" className={`${item} text-link`} onClick={() => pick(createExercise(query.trim(), null))}>
-            Créer « {query.trim()} »
-          </button>
-        )}
+        <button type="button" className={`${item} text-link`} onClick={() => setCreating(true)}>
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <PlusIcon size={16} /> {query.trim() && !exact ? `Créer « ${query.trim()} »` : 'Créer un exercice'}
+          </span>
+        </button>
         {groups.map((g) => (
           <section key={g.title}>
             <h3 className="px-3 pt-3 pb-1 text-sm font-normal text-dim">{g.title}</h3>
@@ -71,6 +81,51 @@ export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
           </section>
         ))}
       </div>
+    </Modal>
+  )
+}
+
+// Le strict necessaire pour s'en servir tout de suite, le reste se regle dans sa fiche.
+function CreateForm({ initialName, near, onCreate, onBack, onClose }: {
+  initialName: string; near?: MuscleGroup | null
+  onCreate: (name: string, group: MuscleGroup | null) => void; onBack: () => void; onClose: () => void
+}) {
+  const { exercises } = useTables()
+  const formId = useId()
+  const nameId = useId()
+  const [name, setName] = useState(initialName)
+  const [group, setGroup] = useState<MuscleGroup | null>(near ?? null)
+  const taken = exercises.some((e) => norm(e.name) === norm(name.trim()))
+  const valid = name.trim() !== '' && !taken
+  // La fenetre donne le focus a la croix en s'ouvrant, autoFocus n'y change rien.
+  useEffect(() => document.getElementById(nameId)?.focus(), [nameId])
+
+  return (
+    <Modal
+      title="Créer un exercice" onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onBack}>Retour</Button>
+          <Button type="submit" form={formId} variant="primary" disabled={!valid}>Créer et choisir</Button>
+        </>
+      }
+    >
+      <form
+        id={formId} className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (valid) onCreate(name.trim(), group)
+        }}
+      >
+        <Input
+          label="Nom" id={nameId} value={name} onChange={(e) => setName(e.target.value)}
+          hint={taken ? 'Tu as déjà un exercice avec ce nom.' : undefined}
+        />
+        <Select
+          label="Muscle principal" value={group ?? ''} onChange={(e) => setGroup((e.target.value || null) as MuscleGroup | null)}
+          options={[{ value: '', label: 'À préciser' }, ...MUSCLE_GROUPS.map((g) => ({ value: g, label: muscleLabel(g) }))]}
+        />
+      </form>
     </Modal>
   )
 }
