@@ -10,6 +10,7 @@ let other: string
 const count = async (q: string) => Number((await db.query(q)).rows[0].n)
 const sql = readFileSync(new URL('../supabase/migration_v2.sql', import.meta.url), 'utf8')
 const sql3 = readFileSync(new URL('../supabase/migration_v3.sql', import.meta.url), 'utf8')
+const sql4 = readFileSync(new URL('../supabase/migration_v4.sql', import.meta.url), 'utf8')
 const KEPT = ['profiles', 'exercises', 'programs', 'weeks', 'sessions', 'session_blocks', 'workout_logs', 'set_logs']
 const before: Record<string, unknown> = {}
 
@@ -18,12 +19,13 @@ beforeAll(async () => {
   for (const t of KEPT) before[t] = (await db.query(`select * from ${t} order by id`)).rows
   await db.exec(sql)
   await db.exec(sql3)
+  await db.exec(sql4)
   const users = (await db.query('select id, email from auth.users order by email desc')).rows
   demo = users[0].id as string
   other = users[1].id as string
 }, 30_000)
 
-describe('migrations v2 et v3', () => {
+describe('migrations v2 a v4', () => {
   it('ne modifie aucune valeur existante', async () => {
     for (const t of KEPT) {
       const rows = before[t] as Record<string, unknown>[]
@@ -41,6 +43,7 @@ describe('migrations v2 et v3', () => {
     const first = await keys()
     await db.exec(sql)
     await db.exec(sql3)
+  await db.exec(sql4)
     expect(await keys()).toEqual(first)
   })
   it('les insertions de la v1 marchent encore', async () => {
@@ -74,5 +77,16 @@ describe('migrations v2 et v3', () => {
     await asUser(db, demo, (tx: Db) => tx.query('update set_logs set actual_rpe = 8.5, exercise_id = $1 where id = $2', [exercise, set]))
     await expect(db.query('update set_logs set actual_rpe = 11 where id = $1', [set])).rejects.toThrow(/check/)
     await expect(db.query('delete from exercises where id = $1', [exercise])).rejects.toThrow(/foreign key/)
+  })
+  it('accepte 3 options d\'exercice par ligne, pas plus', async () => {
+    const block = (await db.query('select id, alternatives from session_blocks limit 1')).rows[0]
+    expect(block.alternatives).toEqual([])
+    const save = (value: unknown) =>
+      asUser(db, demo, (tx: Db) => tx.query('update session_blocks set alternatives = $1::jsonb where id = $2 returning alternatives', [JSON.stringify(value), block.id]))
+    const option = { exercise_id: block.id, gym_ids: [] }
+    expect((await save([option, option, option])).rows[0].alternatives).toHaveLength(3)
+    await expect(save([option, option, option, option])).rejects.toThrow(/check/)
+    await expect(save({})).rejects.toThrow(/check/)
+    await save([])
   })
 })

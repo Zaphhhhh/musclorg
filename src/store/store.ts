@@ -14,7 +14,7 @@ export interface State {
   pending: number
   offline: boolean
   canUndo: boolean
-  missing: TableName | null // premiere table absente de la base
+  missing: TableName | null // premiere table absente ou incomplete
 }
 
 let state: State = {
@@ -138,6 +138,7 @@ export async function load() {
     // Le schema v2 est-il en place ? (une table vide ne permet pas de le voir)
     const blocks = tables.session_blocks
     if (blocks.length && !('row_key' in blocks[0])) return set({ status: 'needs-migration', missing: 'gyms' })
+    if (blocks.length && !('alternatives' in blocks[0])) return set({ status: 'needs-migration', missing: 'session_blocks' })
     for (const op of queue) tables = applyOp(tables, op)
     lastLoad = Date.now()
     set({ tables, status: 'ready', offline: false })

@@ -12,7 +12,7 @@ import type { Exercise } from '../types/exercise'
 type Input = { kg?: string; reps?: string; sets?: string }
 
 const block = (id: string, session: string, row: string, exercise: string, order: number): SessionBlock => ({
-  id, session_id: session, row_key: row, exercise_id: exercise, order_index: order,
+  id, session_id: session, row_key: row, exercise_id: exercise, alternatives: [], order_index: order,
   sets: 3, reps: 8, weight: null, weight_mode: 'fixed', weight_pct: null,
   set_overrides: null, set_reps_overrides: null, set_intensity: null, rest_seconds: null,
   no_sets_mode: false, duration_minutes: null, formulas: {}, superset_group_id: null,

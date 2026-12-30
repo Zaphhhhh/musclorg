@@ -2,12 +2,14 @@ import { useState, type ReactNode } from 'react'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { Button, Checkbox, Input, Modal, NumberField, Segmented, Select, ask } from '../components/ui'
 import { plural } from '../lib/format'
+import { optionsOf } from '../lib/options'
 import {
   addSlot, addWeek, deleteCell, deleteRow, deleteSlot, deleteWeek, duplicateSlot, moveRow, moveSlot, replaceExercise,
   setDeload, updateBlock, updateRow, updateSlot,
 } from '../store/actions'
 import { useLookup } from '../store/hooks'
 import { DAYS_OF_WEEK, type SessionBlock } from '../types/program'
+import { OptionsForm } from './OptionsForm'
 import type { Sheet, SheetRow, SheetSlot } from './model'
 
 function Item({ children, ...props }: { children: ReactNode; onClick: () => void; disabled?: boolean; className?: string }) {
@@ -32,6 +34,7 @@ export function RowMenu({ sheet, row, slot, onClose }: { sheet: Sheet; row: Shee
   const lookup = useLookup()
   const doneCount = useDoneCount()
   const [replacing, setReplacing] = useState(false)
+  const [options, setOptions] = useState(false)
   const name = lookup.exercises.get(row.exerciseId)?.name ?? 'Exercice'
   const at = slot.rows.indexOf(row)
   const used = doneCount(row.cells)
@@ -39,8 +42,16 @@ export function RowMenu({ sheet, row, slot, onClose }: { sheet: Sheet; row: Shee
   if (replacing) {
     return <ExercisePicker title={`Remplacer ${name}`} onClose={onClose} onPick={(e) => replaceExercise(row, e)} />
   }
+  if (options) return <OptionsForm row={row} onClose={onClose} />
+  const others = optionsOf(row.cells.findLast((c) => c != null)!).map((a) => lookup.exercises.get(a.exercise_id)?.name ?? 'Exercice')
   return (
     <Modal title={name} onClose={onClose}>
+      <Item onClick={() => setOptions(true)}>
+        <span>
+          Options d'exercice
+          <span className="block text-sm text-dim">{others.length ? others.join(', ') : 'Une autre version selon la salle ou la machine libre.'}</span>
+        </span>
+      </Item>
       <Item onClick={() => setReplacing(true)}>
         <span>
           Remplacer l'exercice

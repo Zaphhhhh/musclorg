@@ -306,7 +306,7 @@ export function addRow(sheet: Sheet, slot: SheetSlot, exercise: Exercise) {
     first = false
     const cardio = exercise.primary_muscle_group === 'Cardio'
     return [{
-      id: uid(), session_id: session.id, row_key, exercise_id: exercise.id, order_index,
+      id: uid(), session_id: session.id, row_key, exercise_id: exercise.id, alternatives: [], order_index,
       sets: exercise.default_sets ?? 3, reps: exercise.default_reps ?? 10, weight: exercise.default_weight,
       weight_mode: 'fixed', weight_pct: null, set_overrides: null, set_reps_overrides: null, set_intensity: null,
       rest_seconds: exercise.default_rest_seconds ?? 180, no_sets_mode: cardio, duration_minutes: cardio ? 10 : null,
@@ -439,7 +439,8 @@ export function saveSet(log: WorkoutLog, blockId: string, index: number, patch: 
 
 export interface SessionRow {
   blockId: string
-  exerciseId: string | null // remplacant, null = l'exercice prevu
+  exerciseId: string | null // remplacant ou option, null = l'exercice principal
+  exerciseChanged: boolean // sinon les series deja notees gardent le leur
   sets: ({ reps: number | null; kg: number | null } & Pick<SetLog, 'planned_reps' | 'planned_weight' | 'planned_ref_weight'>)[]
 }
 
@@ -477,8 +478,8 @@ export function saveSession({ sessionId, logId, date, gymId, rows }: {
       const old = known.find((s) => s.set_index === i)
       const done = { actual_reps: reps, actual_weight: kg, completed: true }
       // L'objectif fige le jour de la seance reste celui d'origine.
-      if (old?.completed) ops.push(update('set_logs', old.id, done))
-      else if (old) ops.push(update('set_logs', old.id, { ...done, ...planned }))
+      if (old?.completed && !row.exerciseChanged) ops.push(update('set_logs', old.id, done))
+      else if (old) ops.push(update('set_logs', old.id, { ...done, ...planned, exercise_id: row.exerciseId }))
       else {
         added.push({
           id: uid(), workout_log_id: log!.id, session_block_id: row.blockId, set_index: i, ...done, ...planned,

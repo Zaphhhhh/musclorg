@@ -9,6 +9,7 @@ App de musculation bâtie autour d'un tableur : tu prévois tes cycles semaine p
 - **Salles et équivalences** : un exercice peut avoir une autre charge, un autre pas ou un autre nom dans chaque salle.
 - **Mode entraînement** : une série à la fois, perfs des deux dernières semaines ou des dernières fois dans la salle de ton choix, RPE ressenti, séries d'échauffement calculées, chrono de repos avec signal sonore, changement de salle en cours de séance, saisie possible sans réseau.
 - **Saisie après coup** : dans le tableur, touche une case « Réel » ou « Noter » pour entrer une séance faite sans l'app, avec sa date et sa salle (`8/8/6` à `80`).
+- **Options d'exercice** : jusqu'à 3 autres exercices par ligne du tableur, choisis d'office selon la salle ou d'un appui en séance. Chacun a sa progression (+2,5 kg après une séance réussie, réglable).
 - **Remplacement du jour** : la machine est prise, tu changes d'exercice pour cette séance seulement. Le programme ne bouge pas et chaque exercice garde son historique.
 - **Progrès** : charge max, 1RM estimé et volume par exercice, prévu contre réel sur un cycle, séries par muscle, journal des séances, poids de corps.
 - **Stagnation** : un exercice sans progrès pendant 3 semaines d'entraînement est signalé à l'accueil, avec une séance de décharge ou une baisse de 10 % à appliquer au programme.
@@ -94,7 +95,7 @@ Vercel déploie à chaque push sur `main`. Les variables `VITE_SUPABASE_URL` et 
 
 Quand une version apporte une migration, dans cet ordre :
 
-1. Coller le nouveau fichier de `supabase/` dans l'éditeur SQL de Supabase et l'exécuter (`migration_v2.sql` d'abord, puis `migration_v3.sql`).
+1. Coller le nouveau fichier de `supabase/` dans l'éditeur SQL de Supabase et l'exécuter (`migration_v2.sql`, puis `migration_v3.sql`, puis `migration_v4.sql`).
 2. Pousser sur `main`.
 
 Les migrations ne font qu'ajouter des tables et des colonnes. La version déjà en ligne continue de marcher dessus et les scripts peuvent être relancés. Dans l'autre sens, l'app affiche un écran qui demande la migration manquante.
@@ -110,7 +111,8 @@ exercises > exercise_variants < gyms
 
 - `sessions.slot_key` et `session_blocks.row_key` relient la même séance et la même ligne d'une semaine à l'autre.
 - `session_blocks.formulas` garde le texte des formules, avec des références de lignes stables.
-- `set_logs.exercise_id` est rempli seulement quand l'exercice du programme a été remplacé ce jour-là.
+- `session_blocks.alternatives` liste les options d'une ligne les salles où chacune est choisie d'office et sa progression.
+- `set_logs.exercise_id` est rempli seulement quand une option ou un remplaçant a été fait à la place de l'exercice principal.
 - `body_weights` garde une pesée par jour, la plus récente est recopiée dans `profiles.weight_kg`.
 - `set_logs.planned_*` fige l'objectif au moment de la séance : modifier le programme ensuite ne réécrit pas l'historique.
 

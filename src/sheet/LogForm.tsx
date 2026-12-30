@@ -4,18 +4,20 @@ import { Button, Checkbox, Input, Modal, Select, ask } from '../components/ui'
 import { lastGym } from '../lib/current'
 import { fmtDate, todayISO } from '../lib/format'
 import { toGym } from '../lib/gyms'
+import { exerciseIn, optionsOf } from '../lib/options'
 import { deleteLog, saveSession, type SessionRow } from '../store/actions'
 import { useGyms, type Lookup } from '../store/hooks'
 import type { Evaluator } from './evaluate'
-import type { SheetSlot } from './model'
+import type { Sheet, SheetSlot } from './model'
+import { optionSets } from './optionLoad'
 import { guessDate, parsePerf, perfText, type DoneSet } from './perf'
 import { summarize } from './summary'
 
 interface Draft { reps: string; kg: string; done: boolean }
 
 // Noter une seance faite sans l'app, ou corriger une seance d'un coup.
-export function LogForm({ evaluator, lookup, slot, week, focusRow, onClose }: {
-  evaluator: Evaluator; lookup: Lookup; slot: SheetSlot; week: number; focusRow: string | null; onClose: () => void
+export function LogForm({ sheet, evaluator, lookup, slot, week, focusRow, onClose }: {
+  sheet: Sheet; evaluator: Evaluator; lookup: Lookup; slot: SheetSlot; week: number; focusRow: string | null; onClose: () => void
 }) {
   const gyms = useGyms()
   const session = slot.sessions[week]!
@@ -26,16 +28,22 @@ export function LogForm({ evaluator, lookup, slot, week, focusRow, onClose }: {
   const [date, setDate] = useState(() => log?.performed_on ?? guessDate(slot.sessions.map((s) => doneLog(s?.id)?.performed_on ?? null), week, todayISO()))
   const [gymId, setGymId] = useState(() => (log ? log.gym_id : gyms.find((g) => g.id === lastGym())?.id ?? gyms[0]?.id) ?? '')
 
+  const [picked, setPicked] = useState<Record<string, string>>({}) // ligne -> exercice choisi ici
+
   const rows = slot.rows.flatMap((row) => {
     const block = row.cells[week]
     if (!block) return []
     const saved = (log ? (lookup.setsByLog.get(log.id) ?? []) : [])
       .filter((s) => s.completed && s.session_block_id === block.id).sort((a, b) => a.set_index - b.set_index)
-    const swapped = saved.find((s) => s.exercise_id)?.exercise_id ?? null
-    const exerciseId = swapped ?? block.exercise_id
+    const known = saved.length ? (saved.find((s) => s.exercise_id)?.exercise_id ?? block.exercise_id) : null
+    const exerciseId = picked[row.key] ?? known ?? exerciseIn(block, gymId)
+    const swapped = exerciseId === block.exercise_id ? null : exerciseId
+    const choices = [...new Set([block.exercise_id, ...optionsOf(block).map((a) => a.exercise_id), exerciseId])]
+      .map((value) => ({ value, label: lookup.variantOf(value, gymId || null)?.name || lookup.exercises.get(value)?.name || 'Exercice' }))
     const variant = lookup.variantOf(exerciseId, gymId || null)
-    const planned = evaluator.plannedSets(row.key, week).map((s) => ({ reps: s.reps, ref: swapped ? null : s.kg, kg: swapped ? null : toGym(s.kg, variant) }))
-    return [{ key: row.key, block, saved, swapped, planned, name: variant?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice' }]
+    const planned = (swapped ? optionSets({ sheet, evaluator, lookup, row, week, exerciseId, date }) : evaluator.plannedSets(row.key, week))
+      .map((s) => ({ reps: s.reps, ref: s.kg, kg: toGym(s.kg, variant) }))
+    return [{ key: row.key, block, saved, swapped, exerciseId, choices, moved: known != null && known !== exerciseId, planned, name: variant?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice' }]
   })
   type Row = (typeof rows)[number]
   const initial = (r: Row): Draft => ({ ...(r.saved.length && !r.block.no_sets_mode ? perfText(r.saved.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight }))) : { reps: '', kg: '' }), done: r.saved.length > 0 })
@@ -76,10 +84,10 @@ export function LogForm({ evaluator, lookup, slot, week, focusRow, onClose }: {
     // Seules les lignes modifiees sont reecrites : notes et RPE des autres restent.
     const changed = results.flatMap(({ r, sets }): SessionRow[] => {
       const [now, was] = [draftOf(r), initial(r)]
-      if (now.reps === was.reps && now.kg === was.kg && now.done === was.done) return []
+      if (!r.moved && now.reps === was.reps && now.kg === was.kg && now.done === was.done) return []
       const list = r.block.no_sets_mode ? (sets ? [{ reps: null, kg: null }] : []) : (sets ?? [])
       return [{
-        blockId: r.block.id, exerciseId: r.swapped,
+        blockId: r.block.id, exerciseId: r.swapped, exerciseChanged: r.moved,
         sets: list.map((s, i) => ({ ...s, planned_reps: r.planned[i]?.reps ?? null, planned_weight: r.planned[i]?.kg ?? null, planned_ref_weight: r.planned[i]?.ref ?? null })),
       }]
     })
@@ -119,7 +127,9 @@ export function LogForm({ evaluator, lookup, slot, week, focusRow, onClose }: {
                 ) : (
                   <>
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="min-w-0 font-semibold">{r.name}</span>
+                      {r.choices.length > 1
+                        ? <Select aria-label="Exercice fait" className="min-w-0 font-semibold" value={r.exerciseId} options={r.choices} onChange={(e) => setPicked({ ...picked, [r.key]: e.target.value })} />
+                        : <span className="min-w-0 font-semibold">{r.name}</span>}
                       <button type="button" className="shrink-0 py-1 text-sm text-link underline" onClick={() => patch(r, asPlanned(r))}>Comme prévu</button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
