@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { ChartIcon, PlateIcon, SheetIcon, TodayIcon, UserIcon } from './components/icons'
 import { AskHost, Button } from './components/ui'
@@ -56,12 +56,12 @@ function Ready({ children }: { children: ReactNode }) {
   const { status, error, pending, offline, missing } = useStore()
   if (status === 'loading') return <Splash />
   if (status === 'needs-migration') {
+    const files = ['migration_v2', 'migration_v3', 'migration_v4'].slice(missing === 'session_blocks' ? 2 : missing === 'body_weights' ? 1 : 0)
     return (
       <Blocking title="La base n'est pas encore à jour">
         <p>
-          Cette version a besoin de nouvelles colonnes. Ouvre l'éditeur SQL de Supabase, colle le contenu de{' '}
-          {missing !== 'body_weights' && <><code className="text-ink">supabase/migration_v2.sql</code>, exécute-le, puis fais pareil avec{' '}</>}
-          <code className="text-ink">supabase/migration_v3.sql</code>{missing === 'body_weights' && ' et exécute-le'}. Tes données actuelles sont conservées.
+          Cette version a besoin de nouvelles colonnes. Ouvre l'éditeur SQL de Supabase et exécute, dans cet ordre, le contenu de{' '}
+          {files.map((f, i) => <Fragment key={f}>{i > 0 && ', puis '}<code className="text-ink">supabase/{f}.sql</code></Fragment>)}. Tes données actuelles sont conservées.
         </p>
       </Blocking>
     )

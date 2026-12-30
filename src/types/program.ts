@@ -71,12 +71,20 @@ export interface SetIntensity {
 
 export type PlanField = 'sets' | 'reps' | 'kg'
 
+// Un exercice qui peut prendre la place du principal
+export interface Alternative {
+  exercise_id: string
+  gym_ids: string[] // salles ou il est choisi d'office
+  step_kg: number | null // ajoute apres chaque seance reussie, null = pas de progression
+}
+
 export interface SessionBlock {
   id: string
   session_id: string
   // Meme cle = meme ligne du tableur d'une semaine a l'autre
   row_key: string
   exercise_id: string
+  alternatives: Alternative[]
   order_index: number
   sets: number
   reps: number

@@ -3,10 +3,12 @@ import { selectLookup } from '../store/select'
 import { applyOp, emptyTables, insert, type Tables } from '../store/tables'
 import { buildSheet } from '../sheet/model'
 import { createEvaluator } from '../sheet/evaluate'
+import { optionSets, sessionsAhead } from '../sheet/optionLoad'
 import { cycleReport } from '../sheet/report'
 import type { PhaseWithWeeks } from '../types/program'
 import { toCsv } from './export'
 import { outingsOf } from './history'
+import { exerciseIn, optionsOf, toggleGym } from './options'
 import { plateauOf } from './plateau'
 import { warmupSets } from './warmup'
 import { guessDate, parsePerf, perfText } from '../sheet/perf'
@@ -148,5 +150,58 @@ describe('saisie apres coup', () => {
     expect(guessDate(['2026-12-01', null, null], 1, '2026-12-29')).toBe('2026-12-08')
     expect(guessDate([null, null, '2026-12-22'], 0, '2026-12-29')).toBe('2026-12-08')
     expect(guessDate(['2026-12-28', null], 1, '2026-12-29')).toBe('2026-12-29')
+  })
+})
+
+describe('options d\'exercice', () => {
+  const block = { exercise_id: 'bench', alternatives: [{ exercise_id: 'machine', gym_ids: ['g2'], step_kg: 2.5 }, { exercise_id: 'halteres', gym_ids: [], step_kg: null }] }
+  it('suit la salle, sinon garde le principal', () => {
+    expect([exerciseIn(block, 'g2'), exerciseIn(block, 'g1'), exerciseIn(block, null)]).toEqual(['machine', 'bench', 'bench'])
+    expect(exerciseIn({ exercise_id: 'bench' }, 'g2')).toBe('bench')
+  })
+  it('ignore une option devenue l\'exercice principal', () => {
+    expect(optionsOf({ ...block, exercise_id: 'machine' }).map((a) => a.exercise_id)).toEqual(['halteres'])
+  })
+  it('une salle n\'a qu\'une option d\'office', () => {
+    const moved = toggleGym(block.alternatives, 'halteres', 'g2')
+    expect(moved.map((a) => a.gym_ids)).toEqual([[], ['g2']])
+    expect(toggleGym(moved, 'halteres', 'g2').map((a) => a.gym_ids)).toEqual([[], []])
+  })
+})
+
+describe('progression d\'une option', () => {
+  const machine = (reps: number, kg: number, n = 2): Done => Array.from({ length: n }, () => ({ reps, kg, exercise_id: 'autre' }))
+  // Charges prevues en derniere semaine, ou `week`.
+  const target = (done: Done[], opts: { deload?: number[]; step?: number | null; week?: number } = {}) => {
+    const { sheet, evaluator, lookup } = world(done, opts)
+    const row = sheet.rows[0]
+    for (const c of row.cells) c!.alternatives = [{ exercise_id: 'autre', gym_ids: [], step_kg: opts.step === undefined ? 2.5 : opts.step }]
+    const week = opts.week ?? done.length - 1
+    const ahead = sessionsAhead(sheet, row, week, (id) => lookup.doneByBlock.has(id))
+    if (ahead == null) return null
+    return optionSets({ sheet, evaluator, lookup, row, week, exerciseId: 'autre', date: '9999-12-31', ahead }).map((s) => s.kg)
+  }
+  it('monte apres une seance reussie, sinon garde la charge', () => {
+    expect(target([machine(8, 45), null])).toEqual([47.5, 47.5])
+    expect(target([machine(7, 45), null])).toEqual([45, 45])
+    expect(target([machine(8, 45, 1), null])).toEqual([45, 45]) // une serie manque
+  })
+  it('n\'est pas remise a zero par une semaine sur l\'exercice principal', () => {
+    expect(target([machine(8, 45), two(8, 80), null])).toEqual([47.5, 47.5])
+  })
+  it('projette les semaines suivantes', () => {
+    expect(target([machine(8, 45), null, null, null])).toEqual([52.5, 52.5])
+    expect(target([machine(7, 45), null, null])).toEqual([47.5, 47.5])
+    expect(target([machine(8, 45), null], { week: 0 })).toBeNull()
+  })
+  it('descend en decharge puis repart de la derniere semaine normale', () => {
+    expect(target([machine(8, 50), null], { deload: [2] })).toEqual([40, 40])
+    expect(target([machine(8, 50), machine(8, 40), null], { deload: [2] })).toEqual([52.5, 52.5])
+    expect(target([machine(8, 50), null, null], { deload: [2] })).toEqual([52.5, 52.5])
+  })
+  it('jamais faite ou sans progression : pas de charge prevue', () => {
+    expect(target([two(8, 80), null])).toEqual([null, null])
+    expect(target([machine(8, 45), null], { step: null })).toEqual([null, null])
+    expect(target([machine(8, 45), null], { step: 0 })).toEqual([45, 45])
   })
 })

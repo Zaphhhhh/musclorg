@@ -73,12 +73,13 @@ export interface Lookup {
   exerciseOf: Map<string, string> // bloc -> exercice
   rowOf: Map<string, string> // bloc -> ligne du tableur
   exerciseOfSet(s: Pick<SetLog, 'exercise_id' | 'session_block_id'>): string // remplacement compris
+  deloads: Set<string> // seances des semaines de decharge
   bodyWeightAt(date: string): number | null
   variantOf(exerciseId: string, gymId: string | null | undefined): ExerciseVariant | null
 }
 
 export const selectLookup = derive(
-  ['exercises', 'exercise_variants', 'workout_logs', 'set_logs', 'session_blocks', 'body_weights', 'profiles'],
+  ['exercises', 'exercise_variants', 'workout_logs', 'set_logs', 'session_blocks', 'body_weights', 'profiles', 'weeks', 'sessions'],
   (t): Lookup => {
     const variants = new Map(t.exercise_variants.map((v) => [variantKey(v.exercise_id, v.gym_id), v]))
     const variantOf: Lookup['variantOf'] = (exerciseId, gymId) =>
@@ -93,6 +94,9 @@ export const selectLookup = derive(
     const rowOf = new Map(t.session_blocks.map((b) => [b.id, b.row_key]))
 
     const exerciseOfSet: Lookup['exerciseOfSet'] = (s) => s.exercise_id ?? exerciseOf.get(s.session_block_id) ?? ''
+
+    const deloadWeeks = new Set(t.weeks.filter((w) => w.is_deload).map((w) => w.id))
+    const deloads = new Set(t.sessions.filter((s) => deloadWeeks.has(s.week_id)).map((s) => s.id))
 
     // Derniere pesee connue a cette date, sinon la premiere qui suit.
     const weighed = [...t.body_weights].sort((a, b) => a.measured_on.localeCompare(b.measured_on))
@@ -133,7 +137,7 @@ export const selectLookup = derive(
 
     return {
       exercises: new Map(t.exercises.map((e) => [e.id, e])),
-      variants, logs, setsByLog, logsBySession, doneByBlock, actuals, exerciseOf, rowOf, exerciseOfSet, bodyWeightAt, variantOf,
+      variants, logs, setsByLog, logsBySession, doneByBlock, actuals, exerciseOf, rowOf, exerciseOfSet, deloads, bodyWeightAt, variantOf,
     }
   }
 )

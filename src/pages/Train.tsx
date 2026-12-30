@@ -7,8 +7,10 @@ import { lastGym, rememberGym } from '../lib/current'
 import { fmt, fmtClock, fmtDate, fmtDuration, parseNum, todayISO } from '../lib/format'
 import { recentOutings } from '../lib/history'
 import { DEFAULT_STEP, logRefWeight, toGym } from '../lib/gyms'
+import { exerciseIn, optionsOf } from '../lib/options'
 import { rememberSound, scheduleChime, soundOn, unlockSound } from '../lib/sound'
 import { warmupSets } from '../lib/warmup'
+import { optionSets } from '../sheet/optionLoad'
 import { summarize } from '../sheet/summary'
 import { useSheet } from '../sheet/useSheet'
 import { ensureLog, saveSet, updateExercise, updateLog } from '../store/actions'
@@ -21,7 +23,8 @@ import type { SetLog } from '../types/workoutLog'
 interface Step {
   block: SessionBlock
   exercise: Exercise | undefined // celui du jour, remplacement compris
-  replaces: string | null // nom de l'exercice prevu quand il est remplace
+  replaces: string | null // nom de l'exercice principal quand un autre prend sa place
+  options: { id: string; name: string }[] // principal compris, vide s'il est seul
   name: string
   original: string | null // nom au programme quand la salle a sa propre version
   variant: ExerciseVariant | null
@@ -110,18 +113,26 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
     () =>
       (slot?.rows ?? []).flatMap((row): Step[] => {
         const block = row.cells[week]
-        if (!block || !evaluator) return []
+        if (!block || !evaluator || !sheet) return []
         const latest = ((logId && lookup.setsByLog.get(logId)) || [])
           .filter((s) => s.completed && s.session_block_id === block.id)
           .reduce<SetLog | null>((a, s) => (!a || s.set_index > a.set_index ? s : a), null)
-        const exerciseId = swaps[block.id] ?? latest?.exercise_id ?? block.exercise_id
+        const exerciseId = swaps[block.id] ?? (latest ? (latest.exercise_id ?? block.exercise_id) : exerciseIn(block, gymId))
         const exercise = lookup.exercises.get(exerciseId)
         const variant = lookup.variantOf(exerciseId, gymId)
         const name = exercise?.name ?? 'Exercice'
-        const base = { block, exercise, variant, name: variant?.name || name, original: variant?.name ? name : null }
+        const others = optionsOf(block)
+        const options = (others.length ? [block.exercise_id, ...others.map((a) => a.exercise_id)] : [])
+          .map((id) => ({ id, name: lookup.variantOf(id, gymId)?.name || lookup.exercises.get(id)?.name || 'Exercice' }))
+        const base = { block, options, exercise, variant, name: variant?.name || name, original: variant?.name ? name : null }
         const planned = evaluator.plannedSets(row.key, week)
         if (exerciseId === block.exercise_id) {
           return [{ ...base, replaces: null, sets: planned.map((s) => ({ ...s, gymKg: toGym(s.kg, variant), lastKg: null })) }]
+        }
+        const replaces = lookup.exercises.get(block.exercise_id)?.name ?? 'Exercice'
+        const own = optionSets({ sheet, evaluator, lookup, row, week, exerciseId, date })
+        if (own.some((s) => s.kg != null)) {
+          return [{ ...base, replaces, sets: own.map((s) => ({ ...s, gymKg: toGym(s.kg, variant), lastKg: null })) }]
         }
         // La charge prevue valait pour l'autre exercice : on garde les reps.
         const before = recentOutings({ ...block, exercise_id: exerciseId }, date, lookup)[0]
@@ -131,11 +142,11 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
           return s ? toGym(logRefWeight(s, from), variant) : null
         }
         return [{
-          ...base, replaces: lookup.exercises.get(block.exercise_id)?.name ?? 'Exercice',
+          ...base, replaces,
           sets: planned.map((s, i) => ({ ...s, kg: null, gymKg: null, lastKg: known(i) })),
         }]
       }),
-    [slot, week, evaluator, lookup, gymId, logId, swaps, date]
+    [sheet, slot, week, evaluator, lookup, gymId, logId, swaps, date]
   )
   const logged = useMemo(() => {
     const map = new Map<string, SetLog>()
@@ -175,6 +186,13 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
 
   const chooseGym = (id: string | null) => {
     setPickedGym(id)
+    // Ailleurs, l'option de cette salle reprend la main sur les exos pas commences.
+    const kept = Object.fromEntries(Object.entries(swaps).filter(([blockId, exerciseId]) => {
+      const s = steps.find((x) => x.block.id === blockId)
+      return !s || doneIn(s) > 0 || !s.options.some((o) => o.id === exerciseId)
+    }))
+    setSwaps(kept)
+    localStorage.setItem(swapKey(sessionId, date), JSON.stringify(kept))
     rememberGym(id)
     if (log) updateLog(log.id, { gym_id: id })
   }
@@ -257,7 +275,7 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
       <main className="flex flex-1 flex-col gap-5 px-4 pt-5 pb-44">
         <ExerciseHead
           step={step} gym={gym} onSwap={() => setSwapping(true)}
-          onRestore={() => swapFor(step.block.id, step.block.exercise_id)}
+          onRestore={() => swapFor(step.block.id, exerciseIn(step.block, gymId))} onOption={(id) => swapFor(step.block.id, id)}
         />
         {!step.block.no_sets_mode && doneIn(step) === 0 && <Warmup key={`${step.block.id}:${step.exercise?.id}`} step={step} />}
         <Recent key={`${step.block.id}:${step.exercise?.id}:${seenGym}`} step={step} place={seenGym} onPlace={setSeenGym} gym={gym} gyms={gyms} date={date} lookup={lookup} current={current < 0 ? null : current} />
@@ -305,7 +323,10 @@ function Training({ programId, phase, week, sessionId }: { programId: string; ph
 const allButOneDone = (steps: Step[], done: (s: Step) => number, total: (s: Step) => number) =>
   steps.reduce((n, s) => n + total(s) - done(s), 0) <= 1
 
-function ExerciseHead({ step, gym, onSwap, onRestore }: { step: Step; gym: Gym | null; onSwap: () => void; onRestore: () => void }) {
+function ExerciseHead({ step, gym, onSwap, onRestore, onOption }: {
+  step: Step; gym: Gym | null; onSwap: () => void; onRestore: () => void; onOption: (exerciseId: string) => void
+}) {
+  const isOption = step.options.some((o) => o.id === step.exercise?.id)
   const planKg = step.sets.reduce<number | null>((m, s) => (s.kg != null && (m == null || s.kg > m) ? s.kg : m), null)
   const hereKg = toGym(planKg, step.variant)
 
@@ -315,7 +336,22 @@ function ExerciseHead({ step, gym, onSwap, onRestore }: { step: Step; gym: Gym |
         <h2 className="wide min-w-0 text-2xl leading-tight font-extrabold md:text-3xl">{step.name}</h2>
         <Button size="sm" onClick={onSwap}><SwapIcon size={16} /> Remplacer</Button>
       </div>
-      {step.replaces ? (
+      {step.options.length > 0 && (
+        <div role="radiogroup" aria-label="Option d'exercice" className="my-1 flex flex-wrap gap-2">
+          {step.options.map((o) => {
+            const on = o.id === step.exercise?.id
+            return (
+              <button
+                key={o.id} type="button" role="radio" aria-checked={on} onClick={() => onOption(o.id)}
+                className={`min-h-11 rounded-md px-3 py-1.5 text-left text-[15px] leading-tight ${on ? 'bg-raised font-semibold' : 'border border-line text-dim'}`}
+              >
+                {o.name}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {step.replaces && !isOption ? (
         <p className="text-[15px] text-dim">
           Remplace {step.replaces} aujourd'hui, ton programme ne change pas.{' '}
           <button type="button" className="py-1 text-link underline" onClick={onRestore}>Annuler</button>

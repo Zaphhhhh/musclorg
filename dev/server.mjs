@@ -15,6 +15,7 @@ export async function createDb({ migrate = true } = {}) {
   if (migrate) {
     await db.exec(sql('../supabase/migration_v2.sql'))
     await db.exec(sql('../supabase/migration_v3.sql'))
+    await db.exec(sql('../supabase/migration_v4.sql'))
   }
   return db
 }

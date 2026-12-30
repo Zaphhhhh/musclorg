@@ -4,7 +4,9 @@ import { CheckIcon } from '../components/icons'
 import { Plateaus } from '../components/Plateaus'
 import { Button, Empty, GymLabel, Page, Plate, Segmented, Select } from '../components/ui'
 import { getActiveProgram, isDone, lastGym, nextPlace, rememberGym, setActiveProgram, type Place } from '../lib/current'
-import { fmt, fmtDate, plural } from '../lib/format'
+import { exerciseIn } from '../lib/options'
+import { optionSets } from '../sheet/optionLoad'
+import { fmt, fmtDate, plural, todayISO } from '../lib/format'
 import { toGym } from '../lib/gyms'
 import { summarize } from '../sheet/summary'
 import { useSheet } from '../sheet/useSheet'
@@ -98,14 +100,19 @@ function NextSession({ place }: { place: Place }) {
         {slot?.rows.map((row) => {
           const block = row.cells[place.weekIndex]
           if (!block) return null
-          const exercise = lookup.exercises.get(block.exercise_id)
-          const variant = lookup.variantOf(block.exercise_id, gymId)
-          const sets = evaluator!.plannedSets(row.key, place.weekIndex)
+          const exerciseId = exerciseIn(block, gymId)
+          const isOption = exerciseId !== block.exercise_id
+          const exercise = lookup.exercises.get(exerciseId)
+          const variant = lookup.variantOf(exerciseId, gymId)
+          const instead = isOption ? lookup.exercises.get(block.exercise_id)?.name : variant?.name ? exercise?.name : null
+          const sets = isOption
+            ? optionSets({ sheet: sheet!, evaluator: evaluator!, lookup, row, week: place.weekIndex, exerciseId, date: todayISO() })
+            : evaluator!.plannedSets(row.key, place.weekIndex)
           return (
             <li key={row.key} className="flex items-baseline justify-between gap-4 py-2.5">
               <span className="min-w-0">
                 <span className="block truncate">{variant?.name || exercise?.name || 'Exercice'}</span>
-                {variant?.name && <span className="block truncate text-[13px] text-dim">à la place de {exercise?.name}</span>}
+                {instead && <span className="block truncate text-[13px] text-dim">à la place de {instead}</span>}
               </span>
               <span className="shrink-0 font-semibold">
                 {block.no_sets_mode

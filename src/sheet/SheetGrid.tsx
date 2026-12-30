@@ -4,6 +4,7 @@ import { CheckIcon, MoreIcon, NoteIcon, PlusIcon, SwapIcon } from '../components
 import { Button, Empty, Plate } from '../components/ui'
 import { fmt, fmtDate } from '../lib/format'
 import { toGym } from '../lib/gyms'
+import { exerciseIn, optionsOf } from '../lib/options'
 import { addRow, copyField, fillCell, fillRight, updateBlock } from '../store/actions'
 import { useGyms } from '../store/hooks'
 import { undo } from '../store/store'
@@ -12,6 +13,7 @@ import { ExercisePicker } from '../components/ExercisePicker'
 import { cellSource, parseCell } from './edit'
 import { FormulaBar } from './FormulaBar'
 import { LogForm } from './LogForm'
+import { optionSets, sessionsAhead } from './optionLoad'
 import { ProgressionForm } from './ProgressionForm'
 import { CellDetails, RowMenu, SlotForm, WeekMenu } from './SheetMenus'
 import type { SheetRow, SheetSlot } from './model'
@@ -30,6 +32,8 @@ type MenuState =
   | { type: 'details'; row: SheetRow; week: number }
   | { type: 'log'; slot: SheetSlot; week: number; row: string | null }
   | { type: 'progression'; row: SheetRow; week: number; field: PlanField }
+
+const optionCount = (row: SheetRow) => optionsOf(row.cells.findLast((c) => c != null)!).length
 
 export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; currentWeekId?: string }) {
   const { sheet, evaluator, lookup } = useSheet(phase)
@@ -199,7 +203,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         draft={draft}
         error={error ?? result?.error ?? null}
         value={result?.value ?? null}
-        converted={viewedGym && selection?.field === 'kg' && result?.value != null ? { gym: viewedGym, kg: toGym(result.value, viewedVariant)! } : null}
+        converted={viewedGym && selectedBlock && exerciseIn(selectedBlock, viewedGym.id) === selectedBlock.exercise_id && selection?.field === 'kg' && result?.value != null ? { gym: viewedGym, kg: toGym(result.value, viewedVariant)! } : null}
         hasNext={!!selection && selection.week < sheet.weeks.length - 1}
         cardio={selectedBlock?.no_sets_mode ?? false}
         gyms={gyms}
@@ -290,7 +294,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
       {menu?.type === 'week' && <WeekMenu sheet={sheet} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'details' && <CellDetails row={menu.row} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'log' && (
-        <LogForm evaluator={evaluator} lookup={lookup} slot={menu.slot} week={menu.week} focusRow={menu.row} onClose={() => setMenu(null)} />
+        <LogForm sheet={sheet} evaluator={evaluator} lookup={lookup} slot={menu.slot} week={menu.week} focusRow={menu.row} onClose={() => setMenu(null)} />
       )}
       {menu?.type === 'progression' && (
         <ProgressionForm sheet={sheet} lookup={lookup} {...menu} onClose={() => setMenu(null)} />
@@ -363,10 +367,11 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
           <tr key={row.key}>
             <th scope="row" className="name-col">
               <button type="button" className="flex h-10 w-full items-center gap-1 px-1.5 text-left hover:text-link md:gap-2 md:px-3" onClick={() => setMenu({ type: 'row', row, slot })}>
-                <span className="w-4 shrink-0 text-xs text-dim max-md:narrow md:w-5">L{row.line}</span>
-                <span className="line-clamp-2 min-w-0 text-[13px] leading-[1.15] max-md:narrow md:text-sm">
-                  {(viewedGym && lookup.variantOf(row.exerciseId, viewedGym.id)?.name) || lookup.exercises.get(row.exerciseId)?.name || 'Exercice'}
+                <span className="w-4 shrink-0 text-xs text-dim max-md:narrow md:w-5">
+                  L{row.line}
+                  {optionCount(row) > 0 && <span className="block md:hidden">+{optionCount(row)}<span className="sr-only"> options</span></span>}
                 </span>
+                {rowName(row)}
               </button>
             </th>
             {row.cells.map((block, w) => renderWeek(row, w, block))}
@@ -382,6 +387,19 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
           <td colSpan={sheet!.weeks.length * 4 + 1} />
         </tr>
       </tbody>
+    )
+  }
+
+  // L'exercice principal, puis ses options.
+  function rowName(row: SheetRow) {
+    const block = row.cells.findLast((c) => c != null)!
+    const nameOf = (id: string) => (viewedGym && lookup.variantOf(id, viewedGym.id)?.name) || lookup.exercises.get(id)?.name || 'Exercice'
+    const others = optionsOf(block).map((a) => nameOf(a.exercise_id))
+    return (
+      <span className="min-w-0 text-[13px] leading-[1.15] max-md:narrow md:text-sm" title={others.length ? `Options : ${others.join(', ')}` : undefined}>
+        <span className={others.length ? 'line-clamp-2 md:line-clamp-1' : 'line-clamp-2'}>{nameOf(row.exerciseId)}</span>
+        {others.length > 0 && <span className="hidden text-xs text-dim md:line-clamp-1">ou {others.join(', ')}</span>}
+      </span>
     )
   }
 
@@ -401,6 +419,15 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
     }
     const variant = viewedGym ? lookup.variantOf(block.exercise_id, viewedGym.id) : null
     const done = lookup.doneByBlock.get(block.id)
+    // La charge du programme vaut pour l'exercice principal, pas pour l'option de cette salle.
+    const here = viewedGym ? exerciseIn(block, viewedGym.id) : block.exercise_id
+    const otherHere = here !== block.exercise_id
+    const ahead = otherHere ? sessionsAhead(sheet!, row, week, (id) => lookup.doneByBlock.has(id)) : null
+    const optionKgs = (otherHere
+      ? ahead != null
+        ? optionSets({ sheet: sheet!, evaluator: evaluator!, lookup, row, week, exerciseId: here, date: '9999-12-31', ahead }).map((s) => toGym(s.kg, lookup.variantOf(here, viewedGym!.id)))
+        : (done ?? []).filter((s) => s.exercise_id === here).map((s) => s.planned_weight)
+      : []).filter((k) => k != null)
     const cell = (field: PlanField) => {
       const isSelected = selection?.row === row.key && selection.week === week && selection.field === field
       const editing = isSelected && draft != null
@@ -409,6 +436,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
       let text: string
       if (editing) text = draft
       else if (r.error) text = '!'
+      else if (field === 'kg' && otherHere) text = !optionKgs.length ? '–' : optionKgs.some((k) => k !== optionKgs[0]) ? optionKgs.map(fmt).join('/') : fmt(optionKgs[0])
       else if (field === 'kg') {
         const kgs = planned.map((s) => toGym(s.kg, variant))
         text = kgs.length > 1 && kgs.some((k) => k !== kgs[0]) ? kgs.map(fmt).join('/') : fmt(toGym(r.value, variant))
@@ -419,7 +447,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
         <td
           key={field}
           data-cell={`L${row.line}S${week + 1}.${field}`}
-          title={r.error}
+          title={r.error ?? (field === 'kg' && otherHere ? `${lookup.exercises.get(here)?.name ?? 'Option'}, si les séances d'ici là sont réussies dans cette salle` : undefined)}
           onClick={() => onCell(row, week, field)}
           className={`cell ${field} ${deload} ${field === 'sets' ? 'week-start' : ''} ${isSelected ? 'selected' : ''} ${
             editing ? 'editing whitespace-nowrap px-1!' : ''
@@ -435,11 +463,16 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
     let real = <span className="grid place-items-center text-dim/40"><NoteIcon size={14} /></span>
     const swapped = done?.find((s) => s.exercise_id && s.exercise_id !== block.exercise_id)
     if (done && swapped) {
-      const name = `Remplacé par ${lookup.exercises.get(swapped.exercise_id!)?.name ?? 'un autre exercice'}`
+      const isOption = optionsOf(block).some((a) => a.exercise_id === swapped.exercise_id)
+      const kgs = done.filter((s) => s.exercise_id === swapped.exercise_id).flatMap((s) => s.actual_weight ?? [])
+      const aimed = done.filter((s) => s.planned_weight != null)
+      const tone = !aimed.length ? 'text-dim' : done.every((s) => (s.actual_reps ?? 0) >= (s.planned_reps ?? 0) && (s.actual_weight ?? 0) >= (s.planned_weight ?? 0)) ? 'text-good' : 'text-warn'
+      const name = `${isOption ? 'Option faite :' : 'Remplacé par'} ${lookup.exercises.get(swapped.exercise_id!)?.name ?? 'un autre exercice'}`
       real = (
-        <span className="flex items-center justify-center gap-1.5 whitespace-nowrap text-dim" title={name}>
+        <span className={`flex items-center justify-center gap-1.5 whitespace-nowrap ${tone}`} title={name}>
           <SwapIcon size={14} /><span className="sr-only">{name}</span>
           <span className="narrow text-[13px]">{shortReps(done.map((s) => ({ reps: s.actual_reps, kg: null })))}</span>
+          {kgs.length > 0 && <strong className="font-bold">{fmt(Math.max(...kgs))}</strong>}
         </span>
       )
     } else if (done) {

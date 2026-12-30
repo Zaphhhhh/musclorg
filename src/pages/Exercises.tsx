@@ -9,6 +9,7 @@ import { describeVariant, estimate1RM, GYM_COLORS, toGym } from '../lib/gyms'
 import {
   createGym, deleteExercise, deleteGym, deleteVariant, saveVariant, updateExercise, updateGym,
 } from '../store/actions'
+import { optionsOf } from '../lib/options'
 import { useGyms, useLookup, useTables, type Lookup } from '../store/hooks'
 import { MUSCLE_GROUPS, muscleLabel, type Exercise, type Gym, type MuscleGroup } from '../types/exercise'
 
@@ -104,7 +105,7 @@ function ExerciseForm({ exercise, onClose }: { exercise: Exercise; onClose: () =
   const [draft, setDraft] = useState(exercise)
   const [variantGym, setVariantGym] = useState<Gym | null>(null)
   const patch = (p: Partial<Exercise>) => setDraft((d) => ({ ...d, ...p }))
-  const used = session_blocks.some((b) => b.exercise_id === exercise.id) || set_logs.some((s) => s.exercise_id === exercise.id)
+  const used = session_blocks.some((b) => b.exercise_id === exercise.id || optionsOf(b).some((a) => a.exercise_id === exercise.id)) || set_logs.some((s) => s.exercise_id === exercise.id)
 
   const save = () => {
     const { id: _id, user_id: _u, created_at: _c, updated_at: _up, ...data } = draft
@@ -325,7 +326,7 @@ function Gyms({ onEditGym, onAdd }: { onEditGym: (g: Gym) => void; onAdd: () => 
   const { exercises, session_blocks } = useTables()
   const [editing, setEditing] = useState<{ exercise: Exercise; gym: Gym } | null>(null)
   const rows = useMemo(() => {
-    const used = new Set(session_blocks.map((b) => b.exercise_id))
+    const used = new Set(session_blocks.flatMap((b) => [b.exercise_id, ...optionsOf(b).map((a) => a.exercise_id)]))
     return exercises
       .filter((e) => used.has(e.id) && e.primary_muscle_group !== 'Cardio')
       .sort((a, b) => a.name.localeCompare(b.name))

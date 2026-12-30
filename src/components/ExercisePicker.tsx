@@ -8,7 +8,7 @@ import { Modal } from './ui'
 
 // `near` : muscle a proposer en premier, quand on cherche un remplacant.
 export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
-  title: string; near?: MuscleGroup | null; exclude?: string; onPick: (e: Exercise) => void; onClose: () => void
+  title: string; near?: MuscleGroup | null; exclude?: string | string[]; onPick: (e: Exercise) => void; onClose: () => void
 }) {
   const { exercises } = useTables()
   const [query, setQuery] = useState('')
@@ -19,8 +19,9 @@ export function ExercisePicker({ title, near, exclude, onPick, onClose }: {
       const text = norm(`${name} ${group ?? ''}`)
       return words.every((w) => text.includes(w))
     }
+    const skip = new Set([exclude ?? []].flat())
     const owned = new Set(exercises.map((e) => norm(e.name)))
-    const mine = exercises.filter((e) => e.id !== exclude && match(e.name, e.primary_muscle_group)).sort((a, b) => a.name.localeCompare(b.name))
+    const mine = exercises.filter((e) => !skip.has(e.id) && match(e.name, e.primary_muscle_group)).sort((a, b) => a.name.localeCompare(b.name))
     const common = COMMON_EXERCISES.filter((e) => !owned.has(norm(e.name)) && match(e.name, e.primary_muscle_group))
     const same = (e: { primary_muscle_group: string | null }) => near != null && e.primary_muscle_group === near
     return {

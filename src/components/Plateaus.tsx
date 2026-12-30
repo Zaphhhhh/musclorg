@@ -10,7 +10,7 @@ import { reliefPatches, type Relief } from '../sheet/relief'
 import { summarize } from '../sheet/summary'
 import { useSheet } from '../sheet/useSheet'
 import { patchBlocks } from '../store/actions'
-import { useTables, type Lookup } from '../store/hooks'
+import { type Lookup } from '../store/hooks'
 import type { Exercise } from '../types/exercise'
 import type { PhaseWithWeeks } from '../types/program'
 import { Button, Modal, Segmented } from './ui'
@@ -29,21 +29,18 @@ function readHidden(): Record<string, number> {
 
 export function Plateaus({ phase, programId }: { phase: PhaseWithWeeks; programId: string }) {
   const { sheet, lookup } = useSheet(phase)
-  const { sessions, weeks } = useTables()
   const [hidden, setHidden] = useState(readHidden)
   const [now] = useState(() => Date.now())
   const [open, setOpen] = useState<Exercise | null>(null)
 
   const found = useMemo(() => {
-    const deloadWeeks = new Set(weeks.filter((w) => w.is_deload).map((w) => w.id))
-    const deloads = new Set(sessions.filter((s) => deloadWeeks.has(s.week_id)).map((s) => s.id))
     const ids = new Set((sheet?.rows ?? []).flatMap((r) => r.cells.flatMap((c) => (c && !c.no_sets_mode ? [c.exercise_id] : []))))
     return [...ids].flatMap((id) => {
       const exercise = lookup.exercises.get(id)
-      const plateau = exercise && plateauOf(outingsOf(id, lookup), (s) => deloads.has(s), todayISO())
+      const plateau = exercise && plateauOf(outingsOf(id, lookup), (s) => lookup.deloads.has(s), todayISO())
       return plateau ? [{ exercise, plateau }] : []
     })
-  }, [sheet, lookup, sessions, weeks])
+  }, [sheet, lookup])
 
   const list = found.filter((f) => now - (hidden[f.exercise.id] ?? 0) > QUIET)
   const hide = (id: string) => {
