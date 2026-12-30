@@ -80,6 +80,19 @@ export function applyOp(tables: Tables, op: Op): Tables {
   return next as unknown as Tables
 }
 
+// Retire des series. Une seance ou il ne reste aucune serie validee part avec :
+// sinon elle resterait vide dans le journal.
+export function removeSets(tables: Tables, ids: string[]): Op[] {
+  const gone = new Set(ids)
+  const logs = new Set(tables.set_logs.filter((s) => gone.has(s.id)).map((s) => s.workout_log_id))
+  for (const s of tables.set_logs) if (s.completed && !gone.has(s.id)) logs.delete(s.workout_log_id)
+  const rest = tables.set_logs.filter((s) => gone.has(s.id) && !logs.has(s.workout_log_id)).map((s) => s.id)
+  return [
+    ...(rest.length ? [remove('set_logs', rest)] : []),
+    ...(logs.size ? [remove('workout_logs', [...logs])] : []),
+  ]
+}
+
 // L'operation inverse, pour Ctrl+Z. Une suppression ne s'annule pas (elle
 // emporte des lignes en cascade), elle est toujours confirmee avant.
 export function invertOp(tables: Tables, op: Op): Op | null {

@@ -2,7 +2,9 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { BodyWeightView } from '../components/BodyWeight'
-import { Button, Checkbox, Empty, GymLabel, Page, Plate, Segmented, Select, ask } from '../components/ui'
+import { DeletePerf, type Perf } from '../components/DeletePerf'
+import { CloseIcon } from '../components/icons'
+import { Button, Checkbox, Empty, GymLabel, IconButton, Page, Plate, Segmented, Select, ask } from '../components/ui'
 import { fmt, fmtDate, fmtDuration, fromISO, plural, round, todayISO } from '../lib/format'
 import { outingsOf, weeklySets, type Measure, type Outing } from '../lib/history'
 import { estimate1RM } from '../lib/gyms'
@@ -56,7 +58,9 @@ function Charts() {
     return exercises.filter((e) => counts.has(e.id)).sort((a, b) => counts.get(b.id)! - counts.get(a.id)! || a.name.localeCompare(b.name))
   }, [exercises, lookup])
 
-  const [picked, setPicked] = useState('')
+  // Fige au depart : supprimer une perf peut changer l'exercice le plus frequent,
+  // le graphique ne doit pas sauter a un autre.
+  const [picked, setPicked] = useState(done[0]?.id ?? '')
   const [measure, setMeasure] = useState<Measure>('top')
   const [cycleId, setCycleId] = useState('')
   const [converted, setConverted] = useState(true)
@@ -187,7 +191,8 @@ function CycleChart({ phase, exerciseId, outings, measure, mode, gyms }: {
 }
 
 function Chart({ points, mode, gyms, showPlan, weeks }: { points: Point[]; mode: 'raw' | 'ref'; gyms: Gym[]; showPlan: boolean; weeks?: number }) {
-  const { logs } = useLookup()
+  const { logs, exercises, exerciseOfSet } = useLookup()
+  const [doomed, setDoomed] = useState<Perf | null>(null)
   const used = [...new Set(points.flatMap((p) => p.outings.map((o) => o.gymId ?? '')))]
   const series = used.map((id) => {
     const gym = gyms.find((g) => g.id === id)
@@ -257,22 +262,31 @@ function Chart({ points, mode, gyms, showPlan, weeks }: { points: Point[]; mode:
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-      <DataTable head={['', ...(showPlan ? ['Prévu'] : []), 'Réel', 'Salle']}>
+      <DataTable summary="Voir les chiffres ou supprimer une perf" head={['', ...(showPlan ? ['Prévu'] : []), 'Réel', 'Salle']}>
         {points.map((p) => (
           <tr key={p.x}>
             <th scope="row" className="py-1.5 pr-4 text-left font-normal">{p.title}</th>
             {showPlan && <td className="pr-4 text-dim">{p.plannedText}</td>}
             <td className="pr-4">
               {p.outings.map((o) => (
-                <Link key={o.logId} className="block underline" to={`/train/${o.sessionId}?date=${logs.get(o.logId)?.performed_on}`}>
-                  {summarize(o.sets.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight })))}
-                </Link>
+                <span key={o.logId} className="flex items-center gap-1">
+                  <Link className="underline" to={`/train/${o.sessionId}?date=${logs.get(o.logId)?.performed_on}`}>
+                    {summarize(o.sets.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight })))}
+                  </Link>
+                  <IconButton
+                    label={`Supprimer la perf du ${fmtDate(o.date)}`}
+                    onClick={() => setDoomed({ name: exercises.get(exerciseOfSet(o.sets[0]))?.name ?? 'cette perf', date: o.date, sets: o.sets })}
+                  >
+                    <CloseIcon size={16} />
+                  </IconButton>
+                </span>
               ))}
             </td>
             <td className="text-dim">{p.outings.map((o) => gyms.find((g) => g.id === o.gymId)?.name).filter(Boolean).join(', ')}</td>
           </tr>
         ))}
       </DataTable>
+      {doomed && <DeletePerf perf={doomed} onClose={() => setDoomed(null)} />}
     </figure>
   )
 }
@@ -291,10 +305,10 @@ function niceTicks(points: Point[]): number[] {
   return Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step)
 }
 
-function DataTable({ head, children }: { head: string[]; children: ReactNode }) {
+function DataTable({ head, summary = 'Voir les chiffres', children }: { head: string[]; summary?: string; children: ReactNode }) {
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer py-1 text-dim">Voir les chiffres</summary>
+      <summary className="cursor-pointer py-1 text-dim">{summary}</summary>
       <div className="mt-2 max-h-80 overflow-auto">
         <table className="w-full">
           <thead><tr className="text-left text-dim">{head.map((h, i) => <th key={i} className="pr-4 pb-1 font-normal">{h}</th>)}</tr></thead>
@@ -352,6 +366,7 @@ function Journal() {
   const lookup = useLookup()
   const gyms = useGyms()
   const [limit, setLimit] = useState(20)
+  const [doomed, setDoomed] = useState<Perf | null>(null)
   const names = useMemo(() => new Map(sessions.map((s) => [s.id, s.name])), [sessions])
   const logs = useMemo(() => [...workout_logs].sort((a, b) => b.performed_on.localeCompare(a.performed_on)), [workout_logs])
 
@@ -375,20 +390,26 @@ function Journal() {
             <ul className="flex flex-col gap-2 text-[15px]">
               {blocks.map(([key, list]) => {
                 const exerciseId = lookup.exerciseOfSet(list[0])
+                const label = lookup.variantOf(exerciseId, log.gym_id)?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice'
                 const instead = list[0].exercise_id ? lookup.exercises.get(lookup.exerciseOf.get(list[0].session_block_id) ?? '')?.name : null
                 const rpes = list.map((s) => s.actual_rpe).filter((r) => r != null)
                 const missed = list.some((s) => (s.actual_reps ?? 0) < (s.planned_reps ?? 0) || (s.actual_weight ?? 0) < (s.planned_weight ?? 0))
                 return (
-                  <li key={key}>
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                      <span>{lookup.variantOf(exerciseId, log.gym_id)?.name || lookup.exercises.get(exerciseId)?.name || 'Exercice'}{instead && <span className="text-sm text-dim"> à la place de {instead}</span>}</span>
-                      <span className={missed ? 'text-warn' : ''}>
-                        {list.some((s) => s.actual_reps != null) ? summarize(list.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight }))) : 'Fait'}
-                        {rpes.length > 0 && <span className="ml-2 text-sm text-dim">RPE {rpes.map(fmt).join('/')}</span>}
-                        {missed && <span className="ml-2 text-sm text-dim">prévu {summarize(list.map((s) => ({ reps: s.planned_reps, kg: s.planned_weight })))}</span>}
-                      </span>
+                  <li key={key} className="flex items-start gap-1">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                        <span>{label}{instead && <span className="text-sm text-dim"> à la place de {instead}</span>}</span>
+                        <span className={missed ? 'text-warn' : ''}>
+                          {list.some((s) => s.actual_reps != null) ? summarize(list.map((s) => ({ reps: s.actual_reps, kg: s.actual_weight }))) : 'Fait'}
+                          {rpes.length > 0 && <span className="ml-2 text-sm text-dim">RPE {rpes.map(fmt).join('/')}</span>}
+                          {missed && <span className="ml-2 text-sm text-dim">prévu {summarize(list.map((s) => ({ reps: s.planned_reps, kg: s.planned_weight })))}</span>}
+                        </span>
+                      </div>
+                      {list.filter((s) => s.comment).map((s) => <p key={s.id} className="text-sm text-dim">Série {s.set_index + 1} : {s.comment}</p>)}
                     </div>
-                    {list.filter((s) => s.comment).map((s) => <p key={s.id} className="text-sm text-dim">Série {s.set_index + 1} : {s.comment}</p>)}
+                    <IconButton className="-my-2 -mr-2" label={`Supprimer ${label} du ${fmtDate(log.performed_on)}`} onClick={() => setDoomed({ name: label, date: log.performed_on, sets: list })}>
+                      <CloseIcon size={16} />
+                    </IconButton>
                   </li>
                 )
               })}
@@ -403,7 +424,7 @@ function Journal() {
                     if (await ask({ title: `Supprimer ${name} du ${fmtDate(log.performed_on)} ?`, body: `${plural(sets.length, 'série')} en moins dans ton historique. C'est définitif.`, action: 'Supprimer la séance' })) deleteLog(log.id)
                   }}
                 >
-                  Supprimer
+                  Supprimer la séance
                 </Button>
               </span>
             </footer>
@@ -411,6 +432,7 @@ function Journal() {
         )
       })}
       {logs.length > limit && <Button onClick={() => setLimit((n) => n + 20)}>Voir plus ancien</Button>}
+      {doomed && <DeletePerf perf={doomed} onClose={() => setDoomed(null)} />}
     </div>
   )
 }
