@@ -5,11 +5,12 @@ import { Button, Checkbox, Input, Modal, NumberField, Segmented, Select, ask } f
 import { plural } from '../lib/format'
 import { optionsOf } from '../lib/options'
 import {
-  addSlot, addWeek, deleteCell, deleteRow, deleteSlot, deleteWeek, duplicateSlot, moveRow, moveSlot, moveWeek,
+  addSlot, addWeek, deleteCell, deleteRow, deleteSlot, deleteWeek, duplicateSession, duplicateSlot, moveRow, moveSlot, moveWeek,
   replaceExercise, setDeload, updateBlock, updateRow, updateSlot,
 } from '../store/actions'
 import { useLookup } from '../store/hooks'
 import { DAYS_OF_WEEK, type SessionBlock } from '../types/program'
+import type { Evaluator } from './evaluate'
 import { OptionsForm } from './OptionsForm'
 import type { Sheet, SheetRow, SheetSlot } from './model'
 
@@ -121,6 +122,43 @@ export function SlotForm({ sheet, slot, onClose }: { sheet: Sheet; slot: SheetSl
           </Item>
         </div>
       )}
+    </Modal>
+  )
+}
+
+// Une seance dans une semaine precise, pas sur tout le cycle.
+export function SessionMenu({ sheet, evaluator, slot, week, onCopied, onClose }: {
+  sheet: Sheet; evaluator: Evaluator; slot: SheetSlot; week: number; onCopied: () => void; onClose: () => void
+}) {
+  const doneCount = useDoneCount()
+  const blocks = slot.rows.flatMap((r) => r.cells[week] ?? [])
+  const done = doneCount(slot.rows.map((r) => r.cells[week + 1] ?? null)) > 0
+  const linked = slot.rows.some((r) => !r.cells[week]?.no_sets_mode && (['sets', 'reps', 'kg'] as const).some((f) => evaluator.cell(r.key, week, f).refs.length > 0))
+  const next = `semaine ${week + 2}`
+  const copy = (exact: boolean) => {
+    duplicateSession(sheet, slot, week, evaluator, exact)
+    onClose()
+    onCopied()
+  }
+  return (
+    <Modal title={`${slot.name}, semaine ${week + 1}`} onClose={onClose}>
+      <div className="-mx-3">
+        <Item disabled={done || !blocks.length} onClick={() => copy(true)}>
+          <span>Dupliquer en {next}<span className="block text-sm text-dim">Mêmes exercices, séries, reps et charges.</span></span>
+        </Item>
+        {linked && (
+          <Item disabled={done} onClick={() => copy(false)}>
+            <span>Dupliquer en {next} avec la progression<span className="block text-sm text-dim">Recopie les formules : +2,5 ajoute encore 2,5 kg.</span></span>
+          </Item>
+        )}
+      </div>
+      <p className="mt-2 text-[13px] leading-relaxed text-dim">
+        {!blocks.length ? "Cette séance n'a pas encore d'exercice."
+          : done ? `La séance de la ${next} est déjà faite, elle ne peut pas être remplacée.`
+            : !sheet.weeks[week + 1] ? `La ${next} sera créée avec cette séance.`
+              : slot.sessions[week + 1] ? `Remplace ce qui est prévu pour ces exercices en ${next}. Les autres exercices de la séance y restent.`
+                : `La séance sera ajoutée à la ${next}.`}
+      </p>
     </Modal>
   )
 }

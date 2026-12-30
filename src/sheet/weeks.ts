@@ -2,7 +2,7 @@ import type { PlanField, SessionBlock, Week } from '../types/program'
 import { round } from '../lib/format'
 import type { Evaluator } from './evaluate'
 import { remapWeeks } from './formula'
-import { buildSheet, type Sheet } from './model'
+import { buildSheet, type Sheet, type SheetSlot } from './model'
 
 // Deplacement d'une semaine : la colonne entiere (seances, charges, perfs)
 // change de place, les autres se decalent.
@@ -67,6 +67,25 @@ export function moveWeekPatches(
     const block = row.cells[week]!
     patches.set(block.id, { ...patches.get(block.id), ...frozen(block, field, before, row.key, old) })
   }
+}
+
+// Contenu d'une seance recopie dans la semaine suivante. `exact` : les memes
+// valeurs, sinon les formules, qui continuent la progression. `target` est la
+// cellule a remplacer, null s'il faut la creer.
+export function nextWeekBlocks(slot: SheetSlot, week: number, evaluator: Evaluator, exact: boolean) {
+  return slot.rows.flatMap((row) => {
+    const block = row.cells[week]
+    if (!block) return []
+    const { id: _id, session_id: _s, row_key: _r, created_at: _c, ...content } = block
+    let copy = content
+    for (const field of exact ? FIELDS : []) {
+      // Un % du record ne depend d'aucune semaine : la formule reste.
+      const { error, refs } = evaluator.cell(row.key, week, field)
+      if (!block.formulas?.[field] || error || !refs.length) continue
+      copy = { ...copy, ...frozen({ ...block, ...copy }, field, evaluator, row.key, week) }
+    }
+    return [{ rowKey: row.key, source: block, target: row.cells[week + 1] ?? null, copy }]
+  })
 }
 
 function frozen(block: SessionBlock, field: PlanField, before: Evaluator, row: string, week: number): Partial<SessionBlock> {

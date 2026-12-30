@@ -10,7 +10,7 @@ import { dropWeek, remapRows } from '../sheet/formula'
 import { createEvaluator, type Evaluator } from '../sheet/evaluate'
 import { shiftLoad } from '../sheet/edit'
 import type { Sheet, SheetRow, SheetSlot } from '../sheet/model'
-import { moveWeekPatches, weekNumbers } from '../sheet/weeks'
+import { moveWeekPatches, nextWeekBlocks, weekNumbers } from '../sheet/weeks'
 import { currentUserId, getState, mutate } from './store'
 import { selectLookup } from './select'
 import { insert, remove, removeSets, update, type Op } from './tables'
@@ -292,6 +292,33 @@ export function duplicateSlot(sheet: Sheet, slot: SheetSlot, name: string) {
     }
   })
   mutate([insert('sessions', sessions), ...(blocks.length ? [insert('session_blocks', blocks)] : [])], { undo: true })
+}
+
+// Recopie une seance dans la semaine suivante. Ce qui y etait prevu pour les memes
+// lignes est remplace ; la semaine ou la seance est creee si elle manque.
+export function duplicateSession(sheet: Sheet, slot: SheetSlot, week: number, evaluator: Evaluator, exact: boolean) {
+  const source = slot.sessions[week]
+  if (!source) return
+  const ops: Op[] = []
+  let weekId = sheet.weeks[week + 1]?.id
+  if (!weekId) {
+    const added = makeWeek(sheet.phase.id, Math.max(...sheet.weeks.map((w) => w.week_number)) + 1, false)
+    ops.push(insert('weeks', [added]))
+    weekId = added.id
+  }
+  let sessionId = slot.sessions[week + 1]?.id
+  if (!sessionId) {
+    const added = makeSession(weekId, { ...source, slot_key: slot.key })
+    ops.push(insert('sessions', [added]))
+    sessionId = added.id
+  }
+  const added: SessionBlock[] = []
+  for (const { rowKey, source: block, target, copy } of nextWeekBlocks(slot, week, evaluator, exact)) {
+    if (target) ops.push(update('session_blocks', target.id, copy))
+    else added.push(cloneBlock(block, sessionId, { ...copy, row_key: rowKey }))
+  }
+  if (added.length) ops.push(insert('session_blocks', added))
+  mutate(ops, { undo: true })
 }
 
 export function moveSlot(sheet: Sheet, slot: SheetSlot, delta: -1 | 1) {

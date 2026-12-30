@@ -6,7 +6,7 @@ import { compile, dropWeek, toDisplay } from './formula'
 import { buildSheet } from './model'
 import { doublePatches, patchedPhase, ruleFormula, rulePatches, type Rule } from './progression'
 import { logRefWeight, toGym, toRef } from '../lib/gyms'
-import { moveWeekPatches, weekNumbers } from './weeks'
+import { moveWeekPatches, nextWeekBlocks, weekNumbers } from './weeks'
 import { reliefPatches, type Relief } from './relief'
 import type { Exercise } from '../types/exercise'
 
@@ -193,6 +193,43 @@ describe('deplacement d\'une semaine', () => {
         expect([...now.values()].sort((a, b) => a - b)).toEqual(numbers)
       }
     }
+  })
+})
+
+describe('duplication d\'une seance vers la semaine suivante', () => {
+  // Charges de chaque ligne une fois la copie ecrite dans la semaine suivante.
+  function duplicate(grid: (Input | null)[][], week: number, exact: boolean, pr?: number) {
+    const { sheet, ev } = setup(grid, { pr })
+    const list = nextWeekBlocks(sheet.slots[0], week - 1, ev, exact)
+    for (const { target, copy } of list) if (target) Object.assign(target, copy)
+    const after = createEvaluator(sheet, () => null, () => pr ?? null)
+    return { list, sheet, kg: (r = 0) => sheet.weeks.map((_, w) => after.cell(`row-${r}`, w, 'kg').value), sets: (r = 0, w = week) => after.plannedSets(`row-${r}`, w) }
+  }
+  it('a l\'identique, la suite repart de la', () => {
+    const { kg, sheet } = duplicate([[{ kg: '80' }, { kg: '+2,5' }, { kg: '+5' }, { kg: '+2,5' }]], 2, true)
+    expect(kg()).toEqual([80, 82.5, 82.5, 85])
+    expect(cellSource(sheet, sheet.rows[0].cells[2]!, 'kg')).toBe('82,5')
+  })
+  it('avec la progression, recopie la formule', () => {
+    expect(duplicate([[{ kg: '80' }, { kg: '+2,5' }, { kg: '70' }]], 2, false).kg()).toEqual([80, 82.5, 85])
+  })
+  it('garde les charges et les reps par serie', () => {
+    const { sets } = duplicate([[{ kg: '100/90/90', reps: '8/8/6' }, { kg: '+2,5', reps: '+1' }, { kg: '50', sets: '5' }]], 2, true)
+    expect(sets().map((s) => [s.reps, s.kg])).toEqual([[9, 102.5], [9, 92.5], [7, 92.5]])
+  })
+  it('garde un pourcentage du record', () => {
+    const { sheet, kg } = duplicate([[{ kg: '75%' }, { kg: '10' }]], 1, true, 100)
+    expect(kg()).toEqual([75, 75])
+    expect(cellSource(sheet, sheet.rows[0].cells[1]!, 'kg')).toBe('=75%*PR')
+  })
+  it('signale les lignes a creer, saute celles qui ne sont pas dans la seance', () => {
+    const { list } = duplicate([[{ kg: '80' }, { kg: '90' }], [null, { kg: '40' }], [{ kg: '50' }, null]], 1, true)
+    expect(list.map((l) => [l.rowKey, l.target?.id])).toEqual([['row-0', 'b0-1'], ['row-2', undefined]])
+    expect(duplicate([[{ kg: '80' }]], 1, true).list[0].target).toBeNull()
+  })
+  it('ne recopie jamais l\'identite de la cellule', () => {
+    const { list } = duplicate([[{ kg: '80' }, { kg: '90' }]], 1, true)
+    for (const key of ['id', 'session_id', 'row_key', 'created_at']) expect(list[0].copy).not.toHaveProperty(key)
   })
 })
 

@@ -6,6 +6,7 @@ App de musculation bâtie autour d'un tableur : tu prévois tes cycles semaine p
 
 - **Tableur** : une ligne par exercice, une colonne par semaine, avec séries, reps, charge prévue et perf réelle.
 - **Ordre des semaines** : touche l'en-tête d'une semaine pour la déplacer vers la gauche ou la droite, avec ses séances et ses perfs. `=S3` suit la semaine visée, `prec` prend la nouvelle semaine précédente, et une cellule qui n'a plus de base garde sa valeur.
+- **Dupliquer une séance** : le menu `⋯` d'une séance la recopie dans la semaine suivante, avec les mêmes charges ou en continuant la progression. La semaine est créée si besoin, une séance déjà faite n'est jamais remplacée.
 - **Formules** : une cellule peut dépendre d'une autre (`+2,5`, `=réel+2,5`, `=L3*90%`).
 - **Salles et équivalences** : un exercice peut avoir une autre charge, un autre pas ou un autre nom dans chaque salle.
 - **Mode entraînement** : une série à la fois, perfs des deux dernières semaines ou des dernières fois dans la salle de ton choix, RPE ressenti, séries d'échauffement calculées, chrono de repos avec signal sonore, changement de salle en cours de séance, saisie possible sans réseau.
