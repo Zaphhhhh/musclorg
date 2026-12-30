@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { selectLookup } from '../store/select'
-import { applyOp, emptyTables, insert, type Tables } from '../store/tables'
+import { applyOp, emptyTables, insert, removeSets, type Tables } from '../store/tables'
 import { buildSheet } from '../sheet/model'
 import { createEvaluator } from '../sheet/evaluate'
 import { optionSets, sessionsAhead } from '../sheet/optionLoad'
@@ -48,6 +48,27 @@ function world(done: Done[], opts: { plan?: number; bodyweight?: boolean; deload
   return { tables, lookup, sheet, evaluator, today: day(done.length - 1), day }
 }
 const two = (reps: number, kg: number | null): Done => [{ reps, kg }, { reps, kg }]
+
+describe('suppression de perfs', () => {
+  const drop = (tables: Tables, ids: string[]) => removeSets(tables, ids).reduce(applyOp, tables)
+  it('retire une serie et garde le reste de la seance', () => {
+    const after = drop(world([two(8, 80), two(8, 85)]).tables, ['x10'])
+    expect(after.set_logs.map((s) => s.id)).toEqual(['x00', 'x01', 'x11'])
+    expect(after.workout_logs).toHaveLength(2)
+    expect(outingsOf('bench', selectLookup(after)).map((o) => o.sets.length)).toEqual([2, 1])
+  })
+  it('retire un exercice sans toucher aux autres de la seance', () => {
+    const { tables } = world([[{ reps: 8, kg: 80 }, { reps: 8, kg: 45, exercise_id: 'autre' }]])
+    const lookup = selectLookup(drop(tables, ['x00']))
+    expect(outingsOf('bench', lookup)).toHaveLength(0)
+    expect(outingsOf('autre', lookup)).toHaveLength(1)
+  })
+  it('une seance videe disparait, pas les autres', () => {
+    const after = drop(world([two(8, 80), two(8, 85)]).tables, ['x10', 'x11'])
+    expect(after.workout_logs.map((l) => l.id)).toEqual(['l0'])
+    expect(after.set_logs).toHaveLength(2)
+  })
+})
 
 describe('stagnation', () => {
   const stuck = (done: Done[], deload: number[] = [], late = false) => {

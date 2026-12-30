@@ -12,7 +12,7 @@ import { shiftLoad } from '../sheet/edit'
 import type { Sheet, SheetRow, SheetSlot } from '../sheet/model'
 import { currentUserId, getState, mutate } from './store'
 import { selectLookup } from './select'
-import { insert, remove, update, type Op } from './tables'
+import { insert, remove, removeSets, update, type Op } from './tables'
 
 const uid = () => crypto.randomUUID()
 const now = () => new Date().toISOString()
@@ -495,6 +495,7 @@ export function saveSession({ sessionId, logId, date, gymId, rows }: {
 
 export const updateLog = (id: string, patch: Partial<WorkoutLog>) => mutate([update('workout_logs', id, patch)])
 export const deleteLog = (id: string) => mutate([remove('workout_logs', [id])])
+export const deleteSets = (ids: string[]) => mutate(removeSets(getState().tables, ids))
 
 // --- Poids de corps ---
 
