@@ -15,7 +15,7 @@ import { FormulaBar } from './FormulaBar'
 import { LogForm } from './LogForm'
 import { optionSets, sessionsAhead } from './optionLoad'
 import { ProgressionForm } from './ProgressionForm'
-import { CellDetails, RowMenu, SlotForm, WeekMenu } from './SheetMenus'
+import { CellDetails, RowMenu, SessionMenu, SlotForm, WeekMenu } from './SheetMenus'
 import type { SheetRow, SheetSlot } from './model'
 import { joinReps, shortReps } from './summary'
 import { useSheet } from './useSheet'
@@ -28,6 +28,7 @@ type MenuState =
   | { type: 'row'; row: SheetRow; slot: SheetSlot }
   | { type: 'slot'; slot: SheetSlot | null }
   | { type: 'week'; week: number }
+  | { type: 'session'; slot: SheetSlot; week: number }
   | { type: 'add'; slot: SheetSlot }
   | { type: 'details'; row: SheetRow; week: number }
   | { type: 'log'; slot: SheetSlot; week: number; row: string | null }
@@ -60,11 +61,14 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
 
   // A l'ouverture, amene la semaine en cours a cote de la colonne des noms.
   const currentWeek = phase.weeks.findIndex((w) => w.id === currentWeekId)
-  useEffect(() => {
+  const showWeek = (week: number) => {
     const box = scroller.current
-    const head = box?.querySelector<HTMLElement>(`[data-week="${currentWeek}"]`)
+    const head = box?.querySelector<HTMLElement>(`[data-week="${week}"]`)
     const names = box?.querySelector<HTMLElement>('.name-col')
-    if (box && head && names && currentWeek > 0) box.scrollLeft = head.offsetLeft - names.offsetWidth
+    if (box && head && names) box.scrollLeft = head.offsetLeft - names.offsetWidth
+  }
+  useEffect(() => {
+    if (currentWeek > 0) showWeek(currentWeek)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement a l'ouverture
   }, [])
 
@@ -300,6 +304,15 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
           }}
         />
       )}
+      {menu?.type === 'session' && (
+        <SessionMenu
+          sheet={sheet} evaluator={evaluator} slot={menu.slot} week={menu.week} onClose={() => setMenu(null)}
+          onCopied={() => {
+            select(null)
+            setTimeout(() => showWeek(menu.week + 1), 50)
+          }}
+        />
+      )}
       {menu?.type === 'details' && <CellDetails row={menu.row} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'log' && (
         <LogForm sheet={sheet} evaluator={evaluator} lookup={lookup} slot={menu.slot} week={menu.week} focusRow={menu.row} onClose={() => setMenu(null)} />
@@ -342,7 +355,9 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
             const gym = gyms.find((g) => g.id === log?.gym_id)
             return (
               <td key={w} colSpan={4} className="week-start text-center">
-                {!session ? null : log ? (
+                {session && (
+                <span className="flex items-center justify-center gap-1">
+                {log ? (
                   <Link to={`/train/${session.id}?date=${log.performed_on}`} className="flex h-11 items-center justify-center gap-2 text-sm text-dim hover:text-ink">
                     {gym ? <Plate color={gym.color} size={12} /> : <span className="text-good"><CheckIcon size={16} /></span>}
                     {fmtDate(log.performed_on)}
@@ -365,6 +380,14 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
                     </button>
                   )}
                   </span>
+                )}
+                <button
+                  type="button" className="flex h-11 items-center px-2 text-dim hover:text-ink" aria-label={`Options de ${slot.name}, semaine ${w + 1}`} title="Dupliquer la séance"
+                  onClick={() => commit() && setMenu({ type: 'session', slot, week: w })}
+                >
+                  <MoreIcon size={16} />
+                </button>
+                </span>
                 )}
               </td>
             )
