@@ -9,7 +9,7 @@ App de musculation bâtie autour d'un tableur : tu prévois tes cycles semaine p
 - **Salles et équivalences** : un exercice peut avoir une autre charge, un autre pas ou un autre nom dans chaque salle.
 - **Mode entraînement** : une série à la fois, perfs des deux dernières semaines ou des dernières fois dans la salle de ton choix, RPE ressenti, séries d'échauffement calculées, chrono de repos avec signal sonore, changement de salle en cours de séance, saisie possible sans réseau.
 - **Saisie après coup** : dans le tableur, touche une case « Réel » ou « Noter » pour entrer une séance faite sans l'app, avec sa date et sa salle (`8/8/6` à `80`).
-- **Options d'exercice** : jusqu'à 3 autres exercices par ligne du tableur, choisis d'office selon la salle ou d'un appui en séance. Chacun a sa progression (+2,5 kg après une séance réussie, réglable).
+- **Options d'exercice** : jusqu'à 3 autres exercices par ligne du tableur, choisis d'office selon la salle ou d'un appui en séance. Un exercice absent de la liste se crée sur place. Chacun a sa progression (+2,5 kg après une séance réussie, réglable).
 - **Remplacement du jour** : la machine est prise, tu changes d'exercice pour cette séance seulement. Le programme ne bouge pas et chaque exercice garde son historique.
 - **Progrès** : charge max, 1RM estimé et volume par exercice, prévu contre réel sur un cycle, séries par muscle, journal des séances, poids de corps.
 - **Stagnation** : un exercice sans progrès pendant 3 semaines d'entraînement est signalé à l'accueil, avec une séance de décharge ou une baisse de 10 % à appliquer au programme.
