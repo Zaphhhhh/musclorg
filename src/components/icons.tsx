@@ -11,6 +11,7 @@ const icon = (children: ReactNode) =>
 
 export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />)
 export const BackIcon = icon(<path d="M15 5l-7 7 7 7" />)
+export const ForwardIcon = icon(<path d="M9 5l7 7-7 7" />)
 export const PlusIcon = icon(<path d="M12 5v14M5 12h14" />)
 export const MinusIcon = icon(<path d="M5 12h14" />)
 export const CheckIcon = icon(<path d="M5 12.5l4.5 4.5L19 7.5" />)

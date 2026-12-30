@@ -7,9 +7,10 @@ import type { BodyWeight } from '../types/profile'
 import { GYM_COLORS } from '../lib/gyms'
 import { round } from '../lib/format'
 import { dropWeek, remapRows } from '../sheet/formula'
-import type { Evaluator } from '../sheet/evaluate'
+import { createEvaluator, type Evaluator } from '../sheet/evaluate'
 import { shiftLoad } from '../sheet/edit'
 import type { Sheet, SheetRow, SheetSlot } from '../sheet/model'
+import { moveWeekPatches, weekNumbers } from '../sheet/weeks'
 import { currentUserId, getState, mutate } from './store'
 import { selectLookup } from './select'
 import { insert, remove, removeSets, update, type Op } from './tables'
@@ -221,6 +222,21 @@ function linked(block: SessionBlock, deload: boolean): Partial<SessionBlock> {
 
 export function setDeload(week: Week, is_deload: boolean) {
   mutate([update('weeks', week.id, { is_deload })], { undo: true })
+}
+
+export function moveWeek(sheet: Sheet, from: number, to: number) {
+  if (from === to || !sheet.weeks[from] || !sheet.weeks[to]) return
+  const { actuals, exercises } = selectLookup(getState().tables)
+  const patches = moveWeekPatches(sheet, from, to, (s) =>
+    createEvaluator(s, (id) => actuals.get(id) ?? null, (id) => exercises.get(id)?.pr_weight ?? null)
+  )
+  mutate(
+    [
+      ...weekNumbers(sheet.weeks, from, to).map(([id, week_number]) => update('weeks', id, { week_number })),
+      ...[...patches].map(([id, patch]) => update('session_blocks', id, patch)),
+    ],
+    { undo: true }
+  )
 }
 
 export function deleteWeek(sheet: Sheet, index: number) {

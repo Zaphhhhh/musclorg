@@ -251,7 +251,7 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
               <th className="name-col pl-3! text-sm text-dim">Exercice</th>
               {sheet.weeks.map((week, w) => (
                 <th key={week.id} colSpan={4} data-week={w} className={`week-start ${w === currentWeek ? 'now' : ''}`}>
-                  <button type="button" className="flex h-10 w-full items-center justify-center gap-2 hover:bg-raised" onClick={() => setMenu({ type: 'week', week: w })}>
+                  <button type="button" className="flex h-10 w-full items-center justify-center gap-2 hover:bg-raised" onClick={() => commit() && setMenu({ type: 'week', week: w })}>
                     <span className="wide text-[15px] font-bold">S{w + 1}</span>
                     {week.is_deload && <span className="text-xs text-link">décharge</span>}
                   </button>
@@ -291,7 +291,15 @@ export function SheetGrid({ phase, currentWeekId }: { phase: PhaseWithWeeks; cur
 
       {menu?.type === 'row' && <RowMenu sheet={sheet} {...menu} onClose={() => setMenu(null)} />}
       {menu?.type === 'slot' && <SlotForm sheet={sheet} slot={menu.slot} onClose={() => setMenu(null)} />}
-      {menu?.type === 'week' && <WeekMenu sheet={sheet} week={menu.week} onClose={() => setMenu(null)} />}
+      {menu?.type === 'week' && (
+        <WeekMenu
+          sheet={sheet} week={menu.week} onClose={() => setMenu(null)}
+          onMove={(week) => {
+            select(null)
+            setMenu({ type: 'week', week })
+          }}
+        />
+      )}
       {menu?.type === 'details' && <CellDetails row={menu.row} week={menu.week} onClose={() => setMenu(null)} />}
       {menu?.type === 'log' && (
         <LogForm sheet={sheet} evaluator={evaluator} lookup={lookup} slot={menu.slot} week={menu.week} focusRow={menu.row} onClose={() => setMenu(null)} />
